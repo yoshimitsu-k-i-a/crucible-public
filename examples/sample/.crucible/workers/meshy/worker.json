@@ -1,0 +1,45 @@
+{
+  "id": "meshy",
+  "description": "Generate an untextured GLB from four sample views. Requires a paid external service.",
+  "inputs": [
+    "forge/3d/inputs/sample-object/front.png",
+    "forge/3d/inputs/sample-object/side.png",
+    "forge/3d/inputs/sample-object/back.png",
+    "forge/3d/inputs/sample-object/top.png"
+  ],
+  "output": "forge/3d/generated/sample-object.glb",
+  "secret": "MESHY_API_KEY",
+  "cost": 20,
+  "unit": "credits",
+  "plan": {
+    "submit": "https://api.meshy.ai/openapi/v2/multi-image-to-3d",
+    "body": {
+      "image_urls": [
+        "$input0",
+        "$input1",
+        "$input2",
+        "$input3"
+      ],
+      "ai_model": "meshy-7.5",
+      "geometry_resolution": "standard",
+      "image_enhancement": false,
+      "should_texture": false,
+      "target_formats": [
+        "glb"
+      ]
+    },
+    "jobField": "id",
+    "poll": "https://api.meshy.ai/openapi/v2/tasks/{id}",
+    "statusField": "status",
+    "success": "SUCCEEDED",
+    "failure": [
+      "FAILED",
+      "CANCELED"
+    ],
+    "artifactField": "output.model_urls.glb",
+    "downloadHosts": [
+      "assets.meshy.ai"
+    ],
+    "timeoutSeconds": 1800
+  }
+}

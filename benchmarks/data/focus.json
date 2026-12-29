@@ -1,0 +1,105 @@
+{
+  "model": "gemini-4-neon-low",
+  "rows": [
+    {
+      "id": "coreA",
+      "bytes": 51941,
+      "pack": 13501,
+      "input": 37423,
+      "total": 38409,
+      "ms": 12565,
+      "build": 0,
+      "testBuild": 0,
+      "checks": 20,
+      "failed": 0,
+      "regression": {
+        "tests": 201,
+        "pass": 201,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0
+      },
+      "review": true,
+      "reviewMs": 14800,
+      "reviewInput": 20313,
+      "reviewTotal": 21040
+    },
+    {
+      "id": "coreB",
+      "bytes": 30043,
+      "pack": 7739,
+      "input": 28673,
+      "total": 29738,
+      "ms": 13529,
+      "build": 0,
+      "testBuild": 0,
+      "checks": 20,
+      "failed": 0,
+      "regression": {
+        "tests": 201,
+        "pass": 201,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0
+      },
+      "review": true,
+      "reviewMs": 10023,
+      "reviewInput": 20294,
+      "reviewTotal": 20773
+    },
+    {
+      "id": "seB",
+      "bytes": 25359,
+      "pack": 6483,
+      "input": 24439,
+      "total": 26003,
+      "ms": 16031,
+      "build": 0,
+      "testBuild": 0,
+      "checks": 27,
+      "failed": 0,
+      "regression": {
+        "tests": 201,
+        "pass": 201,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0
+      },
+      "review": true,
+      "reviewMs": 14369,
+      "reviewInput": 21190,
+      "reviewTotal": 22114
+    },
+    {
+      "id": "seA",
+      "bytes": 46093,
+      "pack": 11938,
+      "input": 31324,
+      "total": 32899,
+      "ms": 16359,
+      "build": 0,
+      "testBuild": 0,
+      "checks": 27,
+      "failed": 0,
+      "regression": {
+        "tests": 201,
+        "pass": 201,
+        "fail": 0,
+        "cancelled": 0,
+        "skipped": 0
+      },
+      "review": true,
+      "reviewMs": 16495,
+      "reviewInput": 21187,
+      "reviewTotal": 21986
+    }
+  ],
+  "baselineFailures": [
+    16,
+    10
+  ],
+  "negativeReview": [
+    false,
+    false
+  ]
+}

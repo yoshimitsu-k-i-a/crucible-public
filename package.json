@@ -1,0 +1,40 @@
+{
+  "name": "crucible",
+  "version": "0.3.76",
+  "private": true,
+  "type": "module",
+  "description": "Isolated Worktree Execution + Independent Quality Review System",
+  "bin": {
+    "crucible": "./dist/cli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p vscode-extension/tsconfig.json",
+    "build:core": "tsc -p tsconfig.json",
+    "build:vscode": "tsc -p vscode-extension/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit && tsc -p vscode-extension/tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:unit": "node scripts/run-tests.mjs --layer unit --full",
+    "test:integration": "node scripts/run-tests.mjs --layer integration",
+    "test:integration:full": "node scripts/run-tests.mjs --layer integration --full",
+    "test:scoped": "node scripts/run-tests.mjs",
+    "test:profile": "node scripts/run-tests.mjs --full --profile",
+    "crucible": "node dist/cli.js",
+    "vsix:package": "npm run build:vscode && node scripts/package-vsix.mjs",
+    "vsix:install": "npm run build:vscode && node scripts/package-vsix.mjs --install",
+    "chat:preview": "node scripts/chat-e2e-server.mjs",
+    "test:chat-e2e": "node scripts/chat-e2e-runner.mjs",
+    "benchmarks": "node benchmarks/report.mjs"
+  },
+  "dependencies": {
+    "typescript": "^5.7.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "vitest": "^2.1.8"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yoshimitsu-k-i-a/crucible-public.git"
+  }
+}

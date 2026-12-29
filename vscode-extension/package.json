@@ -1,0 +1,211 @@
+{
+  "name": "crucible-vscode",
+  "license": "MIT",
+  "publisher": "crucible",
+  "displayName": "Crucible",
+  "description": "Ultra-thin StatusBar, Command Palette, and Chat sidebar client for Crucible.",
+  "version": "0.3.76",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "crucible-secondary",
+          "title": "Crucible",
+          "icon": "media/crucible-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "crucible-secondary": [
+        {
+          "type": "webview",
+          "id": "crucible.chatViewSecondary",
+          "name": "Crucible"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "crucible.openChat",
+        "title": "Crucible: Open Chat"
+      },
+      {
+        "command": "crucible.openExecutionFlow",
+        "title": "Crucible: Open Cockpit (Execution Flow)"
+      },
+      {
+        "command": "crucible.answerPdmRequest",
+        "title": "Crucible: Respond to PdM Decision Request",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "crucible.reviewPmHistory",
+        "title": "Crucible: Review or Correct PM Decisions",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "crucible.reviewRestore",
+        "title": "Crucible: Review Elevation Request (Restore Changes and Resume Integration)"
+      },
+      {
+        "command": "crucible.reviewQualityChange",
+        "title": "Crucible: Review Quality Improvement Request"
+      },
+      {
+        "command": "crucible.maintainVerification",
+        "title": "Crucible: Configure Verification Triggers",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "crucible.maintenanceSession",
+        "title": "Crucible: Open Maintenance Session",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "crucible.approveEnvironment",
+        "title": "Crucible: Approve Environment Profile"
+      },
+      {
+        "command": "crucible.init",
+        "title": "Crucible: Initialize Workspace"
+      },
+      {
+        "command": "crucible.diagnose",
+        "title": "Crucible: Run Diagnostics"
+      },
+      {
+        "command": "crucible.openCost",
+        "title": "Crucible: Open Cost & ROI"
+      }
+    ],
+    "configuration": {
+      "title": "Crucible",
+      "properties": {
+        "crucible.cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional absolute path to Crucible dist/cli.js (defaults to the bundled CLI, then PATH for unpackaged development builds)."
+        },
+        "crucible.webSearchModel": {
+          "type": "string",
+          "default": "gemini-4-neon-low",
+          "enum": [
+            "gemini-pro-orchestrator-neon-low",
+            "gemini-pro-orchestrator-neon-medium",
+            "gemini-pro-orchestrator-neon-high",
+            "gemini-pro-orchestrator-neon-xhigh",
+            "gemini-pro-orchestrator-carbon-low",
+            "gemini-pro-orchestrator-carbon-medium",
+            "gemini-pro-orchestrator-carbon-high",
+            "orchestrator-claude-opus-5-5-low",
+            "orchestrator-claude-opus-5-5-medium",
+            "orchestrator-claude-opus-5-5-high",
+            "gemini-4-neon-low",
+            "gemini-4-neon-medium",
+            "gemini-4-neon-high",
+            "gemini-4-neon-xhigh",
+            "gemini-4-carbon-low",
+            "gemini-4-carbon-medium",
+            "gemini-4-carbon-high",
+            "gemini-helium-low",
+            "gemini-helium-medium",
+            "gemini-helium-high",
+            "gemini-helium-xhigh",
+            "claude-opus-5-5-low",
+            "claude-opus-5-5-medium",
+            "claude-opus-5-5-high",
+            "claude-sonnet-5-5-low",
+            "claude-sonnet-5-5-medium",
+            "claude-sonnet-5-5-high"
+          ],
+          "description": "Antigravity model for web searches. The PdM uses a separate model to respond."
+        },
+        "crucible.chatModel": {
+          "type": "string",
+          "default": "gemini-4-neon-low",
+          "description": "Model for PdM chat. Select auto to use models.chat.model from crucible.config.json with a Gemini 4 Neon Low fallback."
+        },
+        "crucible.chatDynamicEffort": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["off", "medium", "high", "xhigh"],
+          "default": "off",
+          "description": "Experimental. For isolated auto Chat with auto escalation enabled, let the coordinator request one additional call in the same conversation up to this effort. May incur additional costs. Off uses standard routing."
+        },
+        "crucible.chatAutoEscalate": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically escalate Chat from its default/config model (e.g. medium) to a higher-effort variant (e.g. xhigh) on complex turns when both crucible.chatModel and the session model are set to 'auto'."
+        },
+        "crucible.chatAutoRotateTokens": {
+          "type": "number",
+          "default": 150000,
+          "description": "Context token threshold to automatically compress and rotate the underlying agy session (0 disables)."
+        },
+        "crucible.chatAutoRotateMaxSteps": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "Backend step threshold to automatically compress and rotate the underlying agy session (0 disables)."
+        },
+        "crucible.agyPath": {
+          "type": "string",
+          "default": "",
+          "description": "Optional absolute path to the Antigravity (agy) CLI executable."
+        },
+        "crucible.chatNotifyMode": {
+          "type": "string",
+          "enum": [
+            "always",
+            "background",
+            "off"
+          ],
+          "default": "always",
+          "description": "Windows desktop notification mode when a Chat response or slash command finishes or errors: 'always' notifies on every completion/error, 'background' notifies only when VS Code window is unfocused, the chat view is hidden, or a non-active chat finishes, and 'off' disables notifications."
+        },
+        "crucible.chatNotifyAppId": {
+          "type": "string",
+          "default": "",
+          "description": "Optional Windows AppUserModelID (AUMID) for desktop toast notifications. When empty, auto-detects the host editor AUMID (such as Microsoft.VisualStudioCode) with safe fallback to PowerShell."
+        },
+        "crucible.queueAutoRun": {
+          "type": "boolean",
+          "default": true,
+          "description": "Process queued tasks in the background (--process-queue). Pick up independent work during active tasks and report results in the originating chat."
+        },
+        "crucible.queueMaxConcurrentImpl": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "description": "Maximum concurrent implementations across the repository (0 = no fixed limit, 1 = --serial). Dependencies and shared locks still apply. Merges run one at a time."
+        },
+        "crucible.coordinatorIsolation": {
+          "type": "boolean",
+          "default": true,
+          "deprecationMessage": "PdM chat isolation is always enabled.",
+          "description": "Launch PdM chat turns inside an out-of-repo isolated directory without --dangerously-skip-permissions, exposing only crucible-coord MCP tools via PreToolUse guard."
+        },
+        "crucible.singleCoordinatorChat": {
+          "type": "boolean",
+          "default": false,
+          "description": "Restrict Chat to a single persistent Coordinator conversation ('orchestrator-main') instead of allowing multiple parallel session worktrees sharing the same Coordinator state."
+        },
+        "crucible.chatWorktreeMode": {
+          "type": "boolean",
+          "default": true,
+          "description": "Bind each Crucible chat session lazily on its first prompt to a dedicated Git Worktree (crucible/chat-<id>), with manual sync from main and manual verify-gated merge to local main (no per-turn auto-commit, no auto-merge, no auto-push)."
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,361 @@
+{
+  "model": "gemini-4-neon-low",
+  "runs": [
+    {
+      "id": "1B",
+      "elapsedMs": 58601,
+      "totalTokens": 59600,
+      "totalInputTokens": 44086,
+      "outputTokens": 15514,
+      "first": true,
+      "score": 47,
+      "phases": [
+        {
+          "role": "P",
+          "tokens": 29404,
+          "input": 22045,
+          "output": 7359
+        },
+        {
+          "role": "D",
+          "tokens": 30196,
+          "input": 22041,
+          "output": 8155
+        }
+      ],
+      "terrain": [
+        true,
+        true
+      ],
+      "regression": {
+        "passed": 38,
+        "total": 39,
+        "failed": [
+          "HydrologicGridOps_RouteWaterBalancedDischarge_ConservesInlandMassAcrossClosedAndLosingReaches"
+        ]
+      }
+    },
+    {
+      "id": "1C",
+      "elapsedMs": 66362,
+      "totalTokens": 55325,
+      "totalInputTokens": 39281,
+      "outputTokens": 16044,
+      "first": true,
+      "score": 47,
+      "phases": [
+        {
+          "role": "P",
+          "tokens": 26199,
+          "input": 19643,
+          "output": 6556
+        },
+        {
+          "role": "D",
+          "tokens": 29126,
+          "input": 19638,
+          "output": 9488
+        }
+      ],
+      "terrain": [
+        true,
+        true
+      ],
+      "regression": {
+        "passed": 38,
+        "total": 39,
+        "failed": [
+          "HydrologicGridOps_RouteWaterBalancedDischarge_ConservesInlandMassAcrossClosedAndLosingReaches"
+        ]
+      }
+    },
+    {
+      "id": "1A",
+      "elapsedMs": 93834,
+      "totalTokens": 36841,
+      "totalInputTokens": 22061,
+      "outputTokens": 14780,
+      "first": true,
+      "score": 47,
+      "phases": [
+        {
+          "role": "PD",
+          "tokens": 36841,
+          "input": 22061,
+          "output": 14780
+        }
+      ],
+      "terrain": [
+        true,
+        true
+      ],
+      "regression": {
+        "passed": 38,
+        "total": 39,
+        "failed": [
+          "HydrologicGridOps_RouteWaterBalancedDischarge_ConservesInlandMassAcrossClosedAndLosingReaches"
+        ]
+      }
+    },
+    {
+      "id": "2C",
+      "elapsedMs": 99430,
+      "totalTokens": 82301,
+      "totalInputTokens": 62049,
+      "outputTokens": 20252,
+      "first": false,
+      "score": 47,
+      "phases": [
+        {
+          "role": "P",
+          "tokens": 25940,
+          "input": 19651,
+          "output": 6289
+        },
+        {
+          "role": "D",
+          "tokens": 28042,
+          "input": 19642,
+          "output": 8400
+        },
+        {
+          "role": "D",
+          "tokens": 28319,
+          "input": 22756,
+          "output": 5563
+        }
+      ],
+      "terrain": [
+        true,
+        true
+      ],
+      "regression": {
+        "passed": 38,
+        "total": 39,
+        "failed": [
+          "HydrologicGridOps_RouteWaterBalancedDischarge_ConservesInlandMassAcrossClosedAndLosingReaches"
+        ]
+      }
+    },
+    {
+      "id": "2A",
+      "elapsedMs": 80530,
+      "totalTokens": 34585,
+      "totalInputTokens": 22054,
+      "outputTokens": 12531,
+      "first": true,
+      "score": 47,
+      "phases": [
+        {
+          "role": "PD",
+          "tokens": 34585,
+          "input": 22054,
+          "output": 12531
+        }
+      ],
+      "terrain": [
+        true,
+        true
+      ],
+      "regression": {
+        "passed": 38,
+        "total": 39,
+        "failed": [
+          "HydrologicGridOps_RouteWaterBalancedDischarge_ConservesInlandMassAcrossClosedAndLosingReaches"
+        ]
+      }
+    },
+    {
+      "id": "2B",
+      "elapsedMs": 58855,
+      "totalTokens": 59679,
+      "totalInputTokens": 44078,
+      "outputTokens": 15601,
+      "first": true,
+      "score": 47,
+      "phases": [
+        {
+          "role": "P",
+          "tokens": 29406,
+          "input": 22036,
+          "output": 7370
+        },
+        {
+          "role": "D",
+          "tokens": 30273,
+          "input": 22042,
+          "output": 8231
+        }
+      ],
+      "terrain": [
+        true,
+        true
+      ],
+      "regression": {
+        "passed": 38,
+        "total": 39,
+        "failed": [
+          "HydrologicGridOps_RouteWaterBalancedDischarge_ConservesInlandMassAcrossClosedAndLosingReaches"
+        ]
+      }
+    },
+    {
+      "id": "3A",
+      "elapsedMs": 82701,
+      "totalTokens": 34518,
+      "totalInputTokens": 22057,
+      "outputTokens": 12461,
+      "first": true,
+      "score": 47,
+      "phases": [
+        {
+          "role": "PD",
+          "tokens": 34518,
+          "input": 22057,
+          "output": 12461
+        }
+      ],
+      "terrain": [
+        true,
+        true
+      ],
+      "regression": {
+        "passed": 38,
+        "total": 39,
+        "failed": [
+          "HydrologicGridOps_RouteWaterBalancedDischarge_ConservesInlandMassAcrossClosedAndLosingReaches"
+        ]
+      }
+    },
+    {
+      "id": "3B",
+      "elapsedMs": 71918,
+      "totalTokens": 61926,
+      "totalInputTokens": 44087,
+      "outputTokens": 17839,
+      "first": true,
+      "score": 47,
+      "phases": [
+        {
+          "role": "P",
+          "tokens": 29244,
+          "input": 22045,
+          "output": 7199
+        },
+        {
+          "role": "D",
+          "tokens": 32682,
+          "input": 22042,
+          "output": 10640
+        }
+      ],
+      "terrain": [
+        true,
+        true
+      ],
+      "regression": {
+        "passed": 38,
+        "total": 39,
+        "failed": [
+          "HydrologicGridOps_RouteWaterBalancedDischarge_ConservesInlandMassAcrossClosedAndLosingReaches"
+        ]
+      }
+    },
+    {
+      "id": "3C",
+      "elapsedMs": 64651,
+      "totalTokens": 57000,
+      "totalInputTokens": 39282,
+      "outputTokens": 17718,
+      "first": true,
+      "score": 47,
+      "phases": [
+        {
+          "role": "P",
+          "tokens": 28282,
+          "input": 19641,
+          "output": 8641
+        },
+        {
+          "role": "D",
+          "tokens": 28718,
+          "input": 19641,
+          "output": 9077
+        }
+      ],
+      "terrain": [
+        true,
+        true
+      ],
+      "regression": {
+        "passed": 38,
+        "total": 39,
+        "failed": [
+          "HydrologicGridOps_RouteWaterBalancedDischarge_ConservesInlandMassAcrossClosedAndLosingReaches"
+        ]
+      }
+    }
+  ],
+  "swaps": [
+    {
+      "P": "1C",
+      "D": "2C",
+      "pass": true,
+      "checks": 47,
+      "seeds": {
+        "1001": true,
+        "2026": true
+      }
+    },
+    {
+      "P": "1C",
+      "D": "3C",
+      "pass": true,
+      "checks": 47,
+      "seeds": {
+        "1001": true,
+        "2026": true
+      }
+    },
+    {
+      "P": "2C",
+      "D": "1C",
+      "pass": true,
+      "checks": 47,
+      "seeds": {
+        "1001": true,
+        "2026": true
+      }
+    },
+    {
+      "P": "2C",
+      "D": "3C",
+      "pass": true,
+      "checks": 47,
+      "seeds": {
+        "1001": true,
+        "2026": true
+      }
+    },
+    {
+      "P": "3C",
+      "D": "1C",
+      "pass": true,
+      "checks": 47,
+      "seeds": {
+        "1001": true,
+        "2026": true
+      }
+    },
+    {
+      "P": "3C",
+      "D": "2C",
+      "pass": true,
+      "checks": 47,
+      "seeds": {
+        "1001": true,
+        "2026": true
+      }
+    }
+  ]
+}

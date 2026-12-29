@@ -1,0 +1,272 @@
+{
+  "schemaVersion": "crucible-config-v1",
+  "maxProductionLines": 0,
+  "maxTaskNetLines": 0,
+  "loc": {
+    "roots": ["src", "vscode-extension/src"]
+  },
+  "defaultReviewMode": "audit",
+  "maxBundleBytes": 180000,
+  "reviewConsensus": {
+    "enabled": false
+  },
+  "evaluatorTimeoutMs": 900000,
+  "minBlockingSeverity": 4,
+  "allowDisjointRebaseReviewReuse": true,
+  "allowDisjointRebaseFastVerify": true,
+  "run": {
+    "defaultReview": true,
+    "verifyTier": "fast",
+    "maxReviewFixes": 1,
+    "scout": {
+      "enabled": true,
+      "adaptive": true,
+      "timeoutMs": 180000,
+      "maxContextPackTokens": 12000
+    }
+  },
+  "context": {
+    "maxPromptTokens": 24000,
+    "budgetTokens": 28000,
+    "complexMaxPromptTokens": 48000,
+    "complexBudgetTokens": 56000
+  },
+  "reviewProfiles": {
+    "simple": {
+      "mode": "audit",
+      "model": "gemini-4-neon-low",
+      "effort": "low"
+    },
+    "standard": {
+      "mode": "audit",
+      "model": "gemini-4-neon-low",
+      "effort": "low"
+    },
+    "complex": {
+      "mode": "audit",
+      "model": "gemini-4-neon-low",
+      "effort": "low"
+    }
+  },
+  "worker": {
+    "provider": "agy",
+    "model": "gemini-4-neon-low",
+    "effort": "low"
+  },
+  "models": {
+    "scout": {
+      "provider": "agy",
+      "model": "gemini-4-neon-low",
+      "effort": "low"
+    },
+    "quick": {
+      "provider": "agy",
+      "model": "gemini-4-neon-low",
+      "effort": "low"
+    },
+    "chat": {
+      "provider": "agy",
+      "model": "gemini-4-neon-low",
+      "effort": "low"
+    },
+    "ask": {
+      "provider": "agy",
+      "model": "gemini-4-neon-low",
+      "effort": "low"
+    },
+    "moderator": {
+      "provider": "agy",
+      "model": "gemini-4-neon-low",
+      "effort": "low"
+    },
+    "workerProfiles": {
+      "simple": {
+        "provider": "agy",
+        "model": "gemini-4-neon-low",
+        "effort": "low",
+        "timeoutMs": 720000
+      },
+      "standard": {
+        "provider": "agy",
+        "model": "gemini-4-neon-low",
+        "effort": "low",
+        "timeoutMs": 900000
+      },
+      "complex": {
+        "provider": "agy",
+        "model": "gemini-4-neon-low",
+        "effort": "low",
+        "timeoutMs": 1800000
+      },
+      "astra": {
+        "provider": "codex",
+        "model": "gpt-6.3-astra",
+        "effort": "low",
+        "timeoutMs": 1800000
+      },
+      "opus": {
+        "provider": "claude",
+        "model": "claude-opus-5-6",
+        "effort": "low",
+        "timeoutMs": 1800000
+      },
+      "fable": {
+        "provider": "claude",
+        "model": "claude-fable-5-2",
+        "effort": "high",
+        "timeoutMs": 1800000
+      }
+    }
+  },
+  "evaluators": [
+    {
+      "id": "antigravity",
+      "label": "Gemini 4 Neon Low",
+      "provider": "agy",
+      "model": "gemini-4-neon-low",
+      "effort": "low",
+      "required": true,
+      "quotaExempt": false
+    },
+    {
+      "id": "codex",
+      "label": "Codex GPT-6.3 Astra Ultra",
+      "provider": "codex",
+      "model": "gpt-6.3-astra",
+      "effort": "ultra",
+      "required": false,
+      "quotaExempt": true,
+      "optIn": true
+    },
+    {
+      "id": "claude",
+      "label": "Claude Code Fable 5.2 High",
+      "provider": "claude",
+      "model": "claude-fable-5-2",
+      "effort": "high",
+      "required": false,
+      "quotaExempt": true,
+      "optIn": true
+    }
+  ],
+  "subsystems": [
+    {"id":"orchestration-queue","label":"orchestration / queue","globs":["src/orchestration/queue/**","tests/orchestration/queue/**"]},
+    {"id":"orchestration-dispatch","label":"orchestration / dispatch","globs":["src/orchestration/dispatch/**","tests/orchestration/dispatch/**"]},
+    {"id":"orchestration-triage","label":"orchestration / triage","globs":["src/orchestration/triage/**","tests/orchestration/triage/**"]},
+    {"id":"orchestration-integration","label":"orchestration / integration","globs":["src/orchestration/integration/**","tests/orchestration/integration/**"]},
+    {"id":"execution-forge","label":"execution / forge","globs":["src/execution/forge/**","tests/execution/forge/**"]},
+    {"id":"execution-worktree","label":"execution / worktree","globs":["src/execution/worktree/**","tests/execution/worktree/**"]},
+    {"id":"execution-workers","label":"execution / workers","globs":["src/execution/workers/**","tests/execution/workers/**"]},
+    {"id":"runners","label":"execution / runners","globs":["src/execution/runners/**","tests/execution/runners/**"]},
+    {"id":"governance-ontology","label":"governance / ontology","globs":["src/governance/ontology/**","tests/governance/ontology/**"]},
+    {"id":"governance-scope","label":"governance / scope","globs":["src/governance/scope/**","tests/governance/scope/**"]},
+    {"id":"governance-protocol","label":"governance / protocol","globs":["src/governance/protocol/**","tests/governance/protocol/**"]},
+    {"id":"governance-write-guard","label":"governance / write-guard","globs":["src/governance/write-guard/**","tests/governance/write-guard/**"]},
+    {"id":"verification-visual","label":"verification / visual","globs":["src/verification/visual/**","tests/verification/visual/**"]},
+    {"id":"verification-blind","label":"verification / blind","globs":["src/verification/blind/**","tests/verification/blind/**"]},
+    {"id":"verification-review","label":"verification / review","globs":["src/verification/review/**","tests/verification/review/**"]},
+    {"id":"verification-evidence","label":"verification / evidence","globs":["src/verification/evidence/**","tests/verification/evidence/**"]},
+    {"id":"intelligence-indexing","label":"intelligence / indexing","globs":["src/intelligence/indexing/**","tests/intelligence/indexing/**"]},
+    {"id":"intelligence-context","label":"intelligence / context","globs":["src/intelligence/context/**","tests/intelligence/context/**"]},
+    {"id":"intelligence-knowledge","label":"intelligence / knowledge","globs":["src/intelligence/knowledge/**","tests/intelligence/knowledge/**"]},
+    {"id":"observability-telemetry","label":"observability / telemetry","globs":["src/observability/telemetry/**","tests/observability/telemetry/**"]},
+    {"id":"cost-ledger","label":"observability / cost","globs":["src/observability/cost/**","tests/observability/cost/**"]},
+    {"id":"observability-monitor","label":"observability / monitor","globs":["src/observability/monitor/**","tests/observability/monitor/**"]},
+    {"id":"observability-health","label":"observability / health","globs":["src/observability/health/**","tests/observability/health/**"]},
+    {"id":"infrastructure-database","label":"infrastructure / database","globs":["src/infrastructure/database/**","tests/infrastructure/database/**"]},
+    {"id":"infrastructure-environment","label":"infrastructure / environment","globs":["src/infrastructure/environment/**","tests/infrastructure/environment/**"]},
+    {"id":"ui-chat","label":"ui / chat","globs":["vscode-extension/src/chat/**","tests/ui/chat/**"]},
+    {"id":"ui-cockpit","label":"ui / cockpit","globs":["vscode-extension/src/cockpit/**","tests/ui/cockpit/**"]},
+    {"id":"ui-monitor","label":"ui / monitor","globs":["vscode-extension/src/monitor/**","tests/ui/monitor/**"]},
+    {"id":"ui-orchestration","label":"ui / orchestration","globs":["vscode-extension/src/orchestration/**","tests/ui/orchestration/**"]},
+    {"id":"ui-quality","label":"ui / quality","globs":["vscode-extension/src/quality/**","tests/ui/quality/**"]},
+    {"id":"ui-shared","label":"ui / shared","globs":["vscode-extension/src/shared/**","tests/ui/shared/**"]},
+    {"id":"ui-worktree","label":"ui / worktree","globs":["vscode-extension/src/worktree/**","tests/ui/worktree/**"]},
+    {"id":"cli","label":"CLI entry and views","globs":["src/cli.ts","src/cli/**","tests/cli/**"]},
+    {"id":"contracts","label":"Shared configuration and types","globs":["src/config.ts","src/types.ts"]},
+    {"id":"tooling","label":"Test harness and scripts","globs":["scripts/**","tests/helpers/**"]},
+    {"id":"ui-entry","label":"Activation, manifest and resources","globs":["vscode-extension/src/extension.ts","vscode-extension/package.json","vscode-extension/README.md","vscode-extension/tsconfig.json","vscode-extension/media/**"]}
+  ],
+  "cost": {
+    "artifacts": [
+      {
+        "id": "chat-ui",
+        "label": "VS Code Consultation Chat",
+        "globs": ["vscode-extension/**", "tests/ui/**", "tests/vscode-extension*.test.ts"]
+      },
+      {
+        "id": "cost-ledger",
+        "label": "Usage & Cost Ledger",
+        "globs": ["src/observability/cost/**", "tests/observability/cost/**", "src/usage-cost*.ts", "tests/usage-cost*.test.ts"]
+      },
+      {
+        "id": "runners",
+        "label": "Provider Runners",
+        "globs": ["src/execution/runners/**", "tests/execution/runners/**", "src/runners/**", "tests/*runner*.test.ts"]
+      },
+      {
+        "id": "core-harness",
+        "label": "Core Verification Harness",
+        "globs": ["src/**", "scripts/**", "tests/**"]
+      },
+      {
+        "id": "docs-config",
+        "label": "Docs & Config",
+        "globs": ["crucible.config.json", "package.json", "AGENTS.md", "CLAUDE.md", "README.md", ".agents/**", "docs/**"]
+      }
+    ]
+  },
+  "verifyCommands": [
+    {
+      "name": "build",
+      "command": "node ./node_modules/typescript/bin/tsc -p tsconfig.json",
+      "tier": "fast",
+      "lockScope": "worktree",
+      "parallelGroup": "fast-checks",
+      "whenChanged": ["src/**", "tsconfig.json", "package.json", "crucible.config.json"]
+    },
+    {
+      "name": "build-vscode",
+      "command": "node ./node_modules/typescript/bin/tsc -p vscode-extension/tsconfig.json",
+      "tier": "fast",
+      "lockScope": "worktree",
+      "parallelGroup": "fast-checks",
+      "whenChanged": ["vscode-extension/**", "scripts/package-vsix.mjs", "package.json"]
+    },
+    {
+      "name": "typecheck",
+      "command": "node ./node_modules/typescript/bin/tsc -p tsconfig.test.json --noEmit",
+      "tier": "fast",
+      "lockScope": "worktree",
+      "parallelGroup": "fast-checks",
+      "whenChanged": ["src/**", "vscode-extension/**", "tests/**", "tsconfig.json", "tsconfig.test.json", "vscode-extension/tsconfig.json", "package.json"]
+    },
+    {
+      "name": "test:unit",
+      "command": "node scripts/run-tests.mjs --layer unit",
+      "tier": "fast",
+      "lockScope": "worktree",
+      "parallelGroup": "fast-checks"
+    },
+    {
+      "name": "test:integration",
+      "command": "node scripts/run-tests.mjs --layer integration",
+      "tier": "full",
+      "lockScope": "worktree"
+    }
+  ],
+  "e2e": {
+    "enabled": true,
+    "command": "node scripts/chat-e2e-runner.mjs",
+    "whenChanged": [
+      "vscode-extension/src/chat/**",
+      "scripts/chat-e2e-*.mjs"
+    ],
+    "evidenceGlobs": [
+      ".crucible-runtime/e2e/chat-e2e-live/**"
+    ],
+    "maxMediaFiles": 6,
+    "requireEvidence": true,
+    "timeoutMs": 0
+  }
+}

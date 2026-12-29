@@ -1,0 +1,301 @@
+﻿<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src blob:; media-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Compare motion | Crucible</title>
+<style>
+:root{color-scheme:dark;--edge:#303c48;--accent:#7de8c3;--soft:#b2c0ce}
+*{box-sizing:border-box}
+body{margin:0 auto;padding:32px clamp(14px,3vw,50px);max-width:1700px;background:#0c1016;color:#f2f6fa;font:14px/1.65 Meiryo,sans-serif}
+header,.row,footer{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+small{color:var(--accent);font:600 12px monospace;letter-spacing:.13em}
+h1{font-size:clamp(22px,3vw,30px);margin:0}h2{font-size:16px;margin:0}
+p,footer{font-size:13px;margin:6px 0;color:var(--soft)}
+button,input,select,textarea,.pick{border:1px solid #455365;font:inherit;color:inherit;background:#202b38;border-radius:7px;padding:7px 12px}
+button,select,.pick,input[type=range]{cursor:pointer}
+button:hover:enabled,.pick:hover,.pick:focus-within{border-color:var(--accent)}
+:focus-visible,.pick:focus-within{outline:2px solid var(--accent);outline-offset:2px}
+button:disabled,fieldset:disabled{opacity:.5;cursor:default}
+.primary{background:var(--accent);border-color:var(--accent);color:#101d1a;font-weight:bold}
+.pick{position:relative;overflow:hidden;display:inline-flex;align-items:center;gap:8px}
+input[type=file]{opacity:0;position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+#panes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:12px;margin-top:22px}
+article,fieldset,section{background:#141c26;border:1px solid var(--edge);border-radius:12px;overflow:hidden}
+article .row{padding:10px 14px;flex-wrap:nowrap}
+article span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--soft);flex:1;text-align:right}
+article strong{white-space:nowrap}
+#candidate strong{color:var(--accent)}
+.screen{aspect-ratio:16/9;background:#05070a;display:grid;place-items:center;color:var(--soft);position:relative}
+video,img{position:absolute;width:100%;height:100%;object-fit:contain}
+fieldset,section{min-width:0;padding:17px;margin:12px 0}
+input[type=range]{width:100%;padding:0;margin:0;accent-color:var(--accent);height:30px}
+input[type=number]{width:92px}
+output{font:16px monospace;color:var(--accent);padding-right:6px}
+.spacer{flex:1}#play{min-width:100px}
+textarea{width:100%;resize:vertical;background:#0c121a;margin-top:12px}
+ol{padding:0;margin:0;list-style:none}
+li{border-top:1px solid var(--edge);padding-top:12px;margin-top:12px}
+li div{flex:1;min-width:160px;overflow-wrap:anywhere;white-space:pre-wrap}
+li span{font-size:12px;color:var(--soft);display:block}
+[hidden]{display:none}
+</style>
+<header>
+  <div><small>CRUCIBLE　/　MOTION PREVIEW</small><h1>Compare motion</h1></div>
+  <label class="pick">＋ Add a reference image or video<input id="reference-file" type="file" accept="video/mp4,video/webm,image/png,image/jpeg,image/webp"></label>
+</header>
+<p>Files stay in this browser. Comparisons do not affect review or approval.</p>
+<main>
+<div id="panes">
+  <article id="previous">
+    <div class="row"><strong>Previous</strong><span>MP4 / WebM</span><label class="pick">Choose video<input id="previous-file" type="file" aria-label="Previous video" accept="video/mp4,video/webm"></label></div>
+    <div class="screen">Select a previous video</div>
+  </article>
+  <article id="candidate">
+    <div class="row"><strong>Candidate</strong><span>MP4 / WebM</span><label class="pick">Choose video<input id="candidate-file" type="file" aria-label="Candidate video" accept="video/mp4,video/webm"></label></div>
+    <div class="screen">Select a candidate video</div>
+  </article>
+  <article id="reference" hidden>
+    <div class="row"><strong>Reference</strong><span></span><button id="close">Remove</button></div>
+    <div class="screen"></div>
+  </article>
+</div>
+<p role="status" id="status">The candidate sets the timeline. Shorter videos hold on the last frame.</p>
+<fieldset disabled id="controls" aria-label="Playback controls">
+  <div class="row">
+    <output id="clock">0.000 / 0.000 s</output>
+    <span id="frame"></span><span id="sync" role="status"></span><div class="spacer"></div>
+    <label>Step at <input id="fps" type="number" min="1" max="240" step="any" value="60"> fps</label>
+  </div>
+  <input id="timeline" type="range" min="0" max="0" step="any" value="0" aria-label="Playback position">
+  <div class="row">
+    <button id="play" class="primary">▶ Play</button>
+    <button id="back">−1 frame</button><button id="next">＋1 frame</button>
+    <select id="speed" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>Normal</option></select>
+    <div class="spacer"></div>
+    <label><input id="seconds" type="number" min="0" step="any" value="0"> s</label><button id="jump">Jump</button>
+  </div>
+</fieldset>
+<p>Frame stepping uses the specified frame rate. Variable-rate video may drift.</p>
+<section>
+  <div class="row"><h2>Review notes</h2><div class="spacer"></div><button id="save" disabled>Save JSON</button></div>
+  <textarea id="feedback" aria-label="Review notes" rows="2" placeholder="Describe what you noticed and what to check next"></textarea>
+  <div class="row"><button id="mark" disabled>Add at current time</button><p>Typing pauses playback. Save your notes before closing.</p></div>
+  <ol id="notes"></ol>
+</section>
+</main>
+<footer>Exports include filenames, timestamps, frame rate and notes. Media is excluded.</footer>
+<script>
+const get = id => document.getElementById(id)
+const clips = new Map()
+const notes = []
+const master = () => clips.get('candidate') ?? clips.get('previous')
+const duration = () => master()?.media.duration ?? 0
+const videos = () => [...clips.values()].filter(c => c.video)
+let position = 0, fps = 60, running = false, tickId = 0, generation = 0
+
+function pause() {
+  running = false
+  generation++
+  cancelAnimationFrame(tickId)
+  for (const {media} of videos()) media.pause()
+  get('play').textContent = '▶ Play'
+}
+
+function display(time) {
+  position = Math.max(0, Math.min(time, duration()))
+  get('clock').textContent = position.toFixed(3) + ' / ' + duration().toFixed(3) + ' s'
+  get('frame').textContent = 'Frame ' + Math.floor(position * fps + 1e-7) + ' (zero-based)'
+  get('timeline').value = position
+}
+
+function seek(time) {
+  pause()
+  display(time)
+  // A paused video can still show its old frame until its decoder finishes seeking.
+  const session = generation
+  const done = () => {
+    if (generation !== session || videos().some(c => c.media.seeking)) return
+    get('sync').textContent = ''
+  }
+  for (const {media} of videos()) {
+    media.onseeked = done
+    media.currentTime = Math.min(position, media.duration)
+  }
+  get('sync').textContent = 'Syncing…'
+  done()
+}
+
+function tick() {
+  if (!running) return
+  const video = master().media
+  if (video.ended || video.currentTime >= video.duration) {
+    seek(video.duration)
+    return
+  }
+  display(video.currentTime)
+  for (const {media} of videos()) {
+    const target = Math.min(position, media.duration)
+    if (media !== video && !media.seeking && Math.abs(media.currentTime - target) > Math.max(.04, 1/fps))
+      media.currentTime = target
+  }
+  tickId = requestAnimationFrame(tick)
+}
+
+get('play').onclick = () => {
+  if (running) return seek(master().media.currentTime)
+  if (position >= duration()) seek(0)
+  const session = ++generation
+  get('sync').textContent = ''
+  running = true
+  get('play').textContent = 'Ⅱ Pause'
+  for (const {media} of videos()) {
+    media.playbackRate = Number(get('speed').value)
+    if (position < media.duration) media.play().catch(() => {
+      if (session !== generation) return
+      pause()
+      get('status').textContent = 'Playback failed. Check the video format.'
+    })
+  }
+  tickId = requestAnimationFrame(tick)
+}
+
+get('speed').onchange = e => {
+  for (const {media} of videos()) media.playbackRate = Number(e.target.value)
+}
+get('timeline').oninput = e => seek(Number(e.target.value))
+get('fps').onchange = e => {
+  const value = Number(e.target.value)
+  if (value >= 1 && value <= 240) fps = value
+  e.target.value = fps
+  display(position)
+}
+get('next').onclick = () => seek(position + 1/fps)
+get('back').onclick = () => seek(position - 1/fps)
+get('jump').onclick = () => seek(Number(get('seconds').value))
+get('feedback').onfocus = () => seek(position)
+
+// Swap only after successful decoding. A failed replacement keeps the old comparison.
+const pending = new Map()
+function forget(id) {
+  const clip = clips.get(id)
+  if (clip) {
+    clip.media.remove()
+    URL.revokeObjectURL(clip.url)
+    clips.delete(id)
+  }
+}
+
+function refresh() {
+  get('controls').disabled = get('mark').disabled = !master()
+  get('timeline').max = duration()
+  get('status').textContent = clips.has('candidate') ? 'Synced to candidate. Shorter videos hold on the last frame.' : 'Choose a candidate video to set the timeline.'
+  seek(position)
+  drawNotes()
+}
+
+function load(id, file) {
+  if (!file) return
+  pause()
+  const image = id === 'reference' && /\.(png|jpe?g|webp)$/i.test(file.name)
+  const token = Symbol()
+  pending.set(id, token)
+  if (!image && !/\.(mp4|webm)$/i.test(file.name)) {
+    get('status').textContent = 'Choose MP4 or WebM video, or a PNG, JPEG or WebP reference.'
+    return
+  }
+  const url = URL.createObjectURL(file)
+  const media = document.createElement(image ? 'img' : 'video')
+  if (!image) {
+    media.muted = true
+    media.playsInline = true
+    media.preload = 'auto'
+  } else media.alt = 'Reference image'
+  function finish(ok) {
+    media.onload = media.onloadeddata = media.onerror = null
+    if (pending.get(id) !== token) return URL.revokeObjectURL(url)
+    pending.delete(id)
+    if (!ok || (!image && (!media.videoWidth || !Number.isFinite(media.duration) || media.duration <= 0))) {
+      URL.revokeObjectURL(url)
+      get('status').textContent = 'Unable to load. Choose a supported file.'
+      return
+    }
+    pause()
+    forget(id)
+    clips.set(id, {media, url, name: file.name, video: !image})
+    const pane = get(id)
+    pane.hidden = false
+    pane.querySelector('span').textContent = file.name
+    pane.querySelector('.screen').replaceChildren(media)
+    refresh()
+  }
+  media[image ? 'onload' : 'onloadeddata'] = () => finish(true)
+  media.onerror = () => finish(false)
+  get('status').textContent = 'Loading…'
+  media.src = url
+}
+
+for (const id of ['previous', 'candidate', 'reference']) {
+  get(id + '-file').onchange = e => {
+    load(id, e.target.files[0])
+    e.target.value = ''
+  }
+}
+get('close').onclick = () => {
+  pause()
+  pending.delete('reference')
+  forget('reference')
+  get('reference').hidden = true
+  refresh()
+}
+
+function drawNotes() {
+  get('save').disabled = notes.length === 0
+  const list = get('notes')
+  list.replaceChildren()
+  for (const note of notes) {
+    const row = document.createElement('li')
+    row.className = 'row'
+    const jump = document.createElement('button')
+    jump.textContent = note.seconds.toFixed(3) + ' s'
+    jump.disabled = !master() || note.seconds > duration()
+    jump.onclick = () => seek(note.seconds)
+    const text = document.createElement('div')
+    text.textContent = note.feedback
+    const source = document.createElement('span')
+    source.textContent = [note.previous, note.candidate, note.reference].filter(Boolean).join(' / ')
+    text.append(source)
+    const remove = document.createElement('button')
+    remove.textContent = 'Delete'
+    remove.onclick = () => {
+      notes.splice(notes.indexOf(note), 1)
+      drawNotes()
+    }
+    row.append(jump, text, remove)
+    list.append(row)
+  }
+}
+get('mark').onclick = () => {
+  const feedback = get('feedback').value.trim()
+  if (!feedback) return get('feedback').focus()
+  seek(position)
+  notes.push({
+    seconds: position, fps, feedback,
+    previous: clips.get('previous')?.name ?? null,
+    candidate: clips.get('candidate')?.name ?? null,
+    reference: clips.get('reference')?.name ?? null
+  })
+  get('feedback').value = ''
+  drawNotes()
+}
+get('save').onclick = () => {
+  const data = JSON.stringify({kind: 'motion-preview-notes', notes}, null, 2)
+  const a = document.createElement('a')
+  a.download = 'motion-notes.json'
+  a.href = URL.createObjectURL(new Blob([data], {type: 'application/json'}))
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+}
+</script>
+</html>

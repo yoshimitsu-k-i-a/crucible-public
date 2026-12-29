@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.crucible-runtime/
+*.log
+.env
+.env.*
+*.vsix
+*.pem
+*.key
+coverage/
