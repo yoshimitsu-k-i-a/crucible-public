@@ -510,6 +510,10 @@ export function parseAgyStreamLine(line: string): AgyStreamEvent | null {
       ) ?? (isSubagentStep ? 'invoke_subagent' : 'tool');
       const rawOutput = step['output'] ?? step['tool_output'] ?? step['result'] ?? toolInfo?.['output'] ?? toolInfo?.['result'];
       const output = typeof rawOutput === 'string' ? rawOutput : isObj(rawOutput) ? JSON.stringify(rawOutput) : '';
+      const coordinatorRead = /^mcp_crucible-coord_crucible-coord_coord_(?:get_state|inspect)$/.test(toolName);
+      const denied = coordinatorRead && isErrored && /permission check failed|denied permission|permission denied/i.test(
+        JSON.stringify(step['error_details'] ?? toolInfo?.['error_details'] ?? ''),
+      );
       const durationSec = extractDurationSec(step);
       const argsObj = extractToolArgsObject(step);
       const targetPath = extractMutatingToolTargetPath(toolName, argsObj);
@@ -521,7 +525,7 @@ export function parseAgyStreamLine(line: string): AgyStreamEvent | null {
         stepIndex: typeof step['step_index'] === 'number' ? step['step_index'] : 0,
         state,
         toolName,
-        detail: summarizeToolArgs(step, argsObj),
+        detail: denied ? '権限が拒否されました' : coordinatorRead && state === 'done' && !output ? '結果未確認' : summarizeToolArgs(step, argsObj),
         output,
         ...(durationSec !== undefined ? { durationSec } : {}),
         ...(targetPath ? { targetPath } : {}),

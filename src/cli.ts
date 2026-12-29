@@ -1357,12 +1357,15 @@ export async function runCli(argv: string[] = process.argv.slice(2), deps: CliDe
 
     throw new Error(`Unknown queue subcommand "${pos[0] ?? ''}": expected submit | status | dashboard | monitor | report | health | health-record | approve | cancel | run | retry | reconcile.`);
   }
+  const researchMode = rest.includes('--external-only') ? 'external' as const
+    : rest.includes('--mixed-research') ? 'mixed' as const : undefined;
   if (command === 'coord-init') {
     const cliEntry = fileURLToPath(import.meta.url);
     const initSessionId = readFlag(rest, '--session')?.trim() || env[CHAT_SESSION_ENV_VAR]?.trim() || undefined;
     const res = ensureOrchestratorIsolationEnv({
       repoRoot,
       cliPath: cliEntry,
+      ...(researchMode ? { researchMode } : {}),
       ...(initSessionId ? { sessionId: initSessionId } : {}),
     });
     writeOut(rest.includes('--json')
@@ -1373,7 +1376,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), deps: CliDe
   if (command === 'coord-guard') {
     try {
       const raw = fs.readFileSync(0, 'utf8');
-      const decision = evaluateOrchestratorPreToolUse(raw);
+      const decision = evaluateOrchestratorPreToolUse(raw, researchMode);
       writeOut(`${JSON.stringify(decision)}\n`);
     } catch {
       writeOut(`${JSON.stringify({ decision: 'deny', reason: 'Failed to evaluate PreToolUse payload (fail-closed).' })}\n`);
@@ -1408,6 +1411,7 @@ export async function runCli(argv: string[] = process.argv.slice(2), deps: CliDe
   if (command === 'coord-mcp') {
     const mcpSessionId = readFlag(rest, '--session')?.trim() || env[CHAT_SESSION_ENV_VAR]?.trim() || undefined;
     await runOrchestratorMcpServer(repoRoot, {
+      ...(researchMode ? { researchMode } : {}),
       ...(mcpSessionId ? { sessionId: mcpSessionId } : {}),
       env,
     });

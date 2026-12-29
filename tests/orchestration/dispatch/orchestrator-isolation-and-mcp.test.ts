@@ -1475,3 +1475,34 @@ describe('orchestrator isolation, PreToolUse guard, and stdio MCP server', () =>
     expect((errRes?.result as { content: Array<{ text: string }> }).content[0]?.text).not.toContain('C:\\Sandbox');
   });
 });
+
+it.each(['mixed', 'external'] as const)('isolates %s research at permission, hook and RPC boundaries', async researchMode => {
+  const repoRoot = makeOntologyRepo();
+  const options = { sessionId: 'probe', researchMode };
+  const env = ensureOrchestratorIsolationEnv({
+    repoRoot, cliPath: path.join(repoRoot, 'dist', 'cli.js'), baseDir: makeDir('crucible-research-'), ...options,
+  });
+  const allowed = researchMode === 'mixed' ? ['coord_get_state', 'coord_inspect'] : [];
+  expect([...env.mcpPermissionAllowRules].sort()).toEqual(
+    allowed.map(name => formatOrchestratorMcpPermissionRule(ORCHESTRATOR_REGISTERED_MCP_SERVER_ID, name)));
+  const listed = handleMcpJsonRpcRequest(repoRoot, { id: 1, method: 'tools/list' }, options);
+  expect((listed?.result as { tools: { name: string }[] }).tools.map(t => t.name).sort()).toEqual(allowed);
+  const request = (name: string, args = {}) => ({ id: 2, method: 'tools/call', params: { name, arguments: args } });
+  for (const tool of ORCHESTRATOR_MCP_TOOL_NAMES) {
+    const name = formatEagerMcpToolName(ORCHESTRATOR_REGISTERED_MCP_SERVER_ID, tool);
+    expect(evaluateOrchestratorPreToolUse(JSON.stringify({ toolCall: { name } }), researchMode).decision)
+      .toBe(allowed.includes(tool) ? 'allow' : 'deny');
+    if (!allowed.includes(tool)) {
+      expect(await handleMcpJsonRpcRequestAsync(repoRoot, request(tool), options)).toMatchObject({ result: { isError: true } });
+    }
+  }
+  if (researchMode === 'mixed') {
+    expect(await handleMcpJsonRpcRequestAsync(repoRoot, request('coord_inspect', { attachmentIds: ['x'] }), options))
+      .toMatchObject({ error: { code: -32602 } });
+    let restricted = false;
+    await handleMcpJsonRpcRequestAsync(repoRoot, request('coord_inspect', { question: 'Check current implementation' }), {
+      ...options, inspectFn: async input => { restricted = input.fileReadsOnly === true; throw Error('test stop'); },
+    });
+    expect(restricted).toBe(true);
+  }
+});

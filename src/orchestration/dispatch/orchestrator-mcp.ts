@@ -33,7 +33,10 @@ import {
   type VisualInspectorDeps,
 } from '../../verification/visual/visual-inspector.js';
 
+export type ResearchMode = 'mixed' | 'external';
+
 export interface OrchestratorMcpOptions {
+  researchMode?: ResearchMode;
   sessionId?: string;
   env?: NodeJS.ProcessEnv;
   config?: CrucibleConfig;
@@ -345,6 +348,11 @@ export const ORCHESTRATOR_MCP_TOOLS: readonly McpToolDefinition[] = [
   },
 ];
 
+/** Only the trusted launcher selects this profile. Tool arguments cannot elevate it. */
+export function researchAllows(mode: ResearchMode | undefined, tool: string): boolean {
+  return mode === undefined || (mode === 'mixed' && (tool === 'coord_get_state' || tool === 'coord_inspect'));
+}
+
 export const ORCHESTRATOR_MCP_TOOL_NAMES: readonly string[] = ORCHESTRATOR_MCP_TOOLS.map((tool) => tool.name);
 
 export interface JsonRpcResponse {
@@ -627,13 +635,16 @@ export function handleMcpJsonRpcRequest(
     return { jsonrpc: '2.0', id, result: {} };
   }
   if (method === 'tools/list') {
-    return { jsonrpc: '2.0', id, result: { tools: ORCHESTRATOR_MCP_TOOLS } };
+    return { jsonrpc: '2.0', id, result: { tools: ORCHESTRATOR_MCP_TOOLS.filter(t => researchAllows(options?.researchMode, t.name)) } };
   }
   if (method === 'tools/call') {
     const params = isPlainObject(msg['params']) ? msg['params'] : {};
     const name = typeof params['name'] === 'string' ? params['name'] : '';
     const args = isPlainObject(params['arguments']) ? params['arguments'] : {};
     try {
+      if (!researchAllows(options?.researchMode, name) || (options?.researchMode && !resolveTrustedSessionId(options))) {
+        throw Error('Tool unavailable for this research session.');
+      }
       const data = dispatchToolCall(repoRoot, name, args, options);
       return {
         jsonrpc: '2.0',
@@ -666,6 +677,18 @@ export async function handleMcpJsonRpcRequestAsync(
   if (isPlainObject(msg) && msg['method'] === 'tools/call') {
     const params = isPlainObject(msg['params']) ? msg['params'] : {};
     const name = typeof params['name'] === 'string' ? params['name'] : '';
+    if (!researchAllows(options?.researchMode, name) || (options?.researchMode && !resolveTrustedSessionId(options))) {
+      return handleMcpJsonRpcRequest(repoRoot, msg, options);
+    }
+    if (options?.researchMode === 'mixed' && name === 'coord_inspect') {
+      const args = isPlainObject(params['arguments']) ? params['arguments'] : {};
+      if (Object.keys(args).some(k => !['question','questions','inspectionId','inspectionIds','focusDomains','waitSeconds','sessionId'].includes(k))) {
+        return { jsonrpc:'2.0', id:typeof msg['id'] === 'string' || typeof msg['id'] === 'number' ? msg['id'] : null,
+          error:{ code:-32602, message:'Mixed research only supports read-only project questions and polling.' } };
+      }
+      const inspect = options.inspectFn ?? runOrchestratorInspection;
+      options = { ...options, inspectFn: input => inspect({ ...input, fileReadsOnly: true }) };
+    }
     if (name === 'coord_retry_batch') {
       const id = typeof msg['id'] === 'string' || typeof msg['id'] === 'number' ? msg['id'] : null;
       const args = isPlainObject(params['arguments']) ? params['arguments'] : {};

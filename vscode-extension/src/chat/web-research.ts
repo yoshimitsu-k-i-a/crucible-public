@@ -59,6 +59,16 @@ async function searchWeb(query: string, options: SearchOptions) {
 }
 const github = 'https://api.github.com';
 
+export type ResearchMode = 'mixed' | 'external';
+
+/** Only a user request for local context can expand an implicit README lookup. */
+export function researchModeFor(lookup: Lookup, userText: string): ResearchMode {
+  if (lookup.kind !== 'readme' || lookup.explicit) return 'external';
+  const question = userText.replace(/https?:\/\/[^\s]+/gi, ' ');
+  return /現行|現状|既存|現在の実装|本プロジェクト|ローカル|作業ツリー|自プロジェクト|手元|この(?:実装|リポジトリ|プロジェクト)|差分|\b(?:worktrees?|workspace|local|our (?:repo|project|codebase)|current implementation)\b/i.test(question)
+    ? 'mixed' : 'external';
+}
+
 export function researchRequest(text: string): Lookup | undefined {
   const first = text.split(/\r?\n/, 1)[0]!;
   const command = /^\/(web|github)(?:[ \t]+|$)/i.exec(first);
