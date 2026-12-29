@@ -101,6 +101,22 @@ async function main() {
           { timeoutMs: 12_000 },
         );
         await sleep(250);
+        const layout = await driver.evaluateJson(`(() => {
+          const svg = document.querySelector('#timeline .mermaid-canvas svg');
+          const canvas = svg.parentElement.closest(".mermaid-canvas");
+          const frame = canvas.getBoundingClientRect(), box = svg.getBoundingClientRect();
+          const style = getComputedStyle(canvas), diagram = getComputedStyle(svg);
+          const innerWidth = canvas.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          return { width: box.width, height: box.height, innerWidth, padding: style.padding,
+            overflow: style.overflowX, display: diagram.display,
+            offset: Math.abs(box.left + box.right - frame.left - frame.right) / 2,
+            ratioError: svg.viewBox.baseVal.width ? Math.abs(box.height -
+              box.width * svg.viewBox.baseVal.height / svg.viewBox.baseVal.width) : null };
+        })()`);
+        assert(layout.width > 0 && layout.height > 0 && layout.width <= layout.innerWidth + 1 &&
+          layout.padding === '10px' && layout.overflow === 'auto' && layout.display === 'block' &&
+          layout.offset <= 1 && layout.ratioError !== null && layout.ratioError <= 1,
+          `Mermaid chart must fit, stay centered and retain its aspect ratio: ${JSON.stringify(layout)}`);
         const afterInfo = await driver.evaluateJson(`({
           afterMsgs: document.querySelectorAll('#timeline > .msg').length,
           cardEmbedded: Boolean(document.querySelector('#timeline > .msg.assistant #swarmPanel.is-embedded.swarm-summary-card')),

@@ -1,5 +1,7 @@
 # Crucible experiments
 
+[Test selection and review quality](verification.md)
+
 [Measurements](RESULTS.md) · [日本語](README.ja.md) · [Data dictionary](DATA.md)
 
 **What do you save when you give a worker less context?** Two small experiments isolate different choices. One selects narrower code context. The other changes what two workers see about each other. Neither compares end-to-end development with and without Crucible.

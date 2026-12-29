@@ -223,7 +223,7 @@ export const ORCHESTRATOR_MCP_TOOLS: readonly McpToolDefinition[] = [
         acceptanceCriteria: { type: 'array', items: { type: 'string' }, description: '1-3 focused, independently verifiable acceptance criteria per micro-Task.' },
         domainIds: { type: 'array', items: { type: 'string' }, description: 'Preferably exactly 1 logical domainId per micro-Task; split cross-domain work into separate Tasks.' },
         fullDomainReason: { type: 'string', maxLength: 500, description: 'Explain why narrower subscopes cannot cover this task when requesting the entire domain. Use logical terms only.' },
-        subscopeIds: { type: 'array', items: { type: 'string' }, description: 'Select the narrowest matching logical subscope IDs advertised by coord_get_state({section:"domains", domainId}).logicalDomains[].subscopes to narrow scope. A parent includes all descendants linked by parentId. Prefer matching leaves for independent work.' },
+        subscopeIds: { type: 'array', items: { type: 'string' }, description: 'Select the narrowest matching logical subscope IDs advertised by coord_get_state({section:"domains", domainId}).logicalDomains[].subscopes. A parent includes all descendants linked by parentId. Prefer matching leaves for independent work. Include project-tests when offered and unit test edits are required. Keep dependencies when correcting a rejected task.' },
         publicContracts: { type: 'array', items: { type: 'string' } },
         dependsOn: { type: 'array', items: { type: 'string' }, description: 'Omit for independent new tasks. Specify predecessor IDs only for required ordering. A same-domain correction keeps omitted dependencies. Use [] to remove them explicitly.' },
         nonGoals: { type: 'array', items: { type: 'string' } },
@@ -276,6 +276,7 @@ export const ORCHESTRATOR_MCP_TOOLS: readonly McpToolDefinition[] = [
               purpose: { type: 'string' },
               acceptanceCriteria: { type: 'array', items: { type: 'string' } },
               domainIds: { type: 'array', items: { type: 'string' } },
+              fullDomainReason: { type: 'string', maxLength: 500, description: 'Explain a change to whole-domain access in logical terms.' },
               subscopeIds: { type: 'array', items: { type: 'string' }, description: 'Omit to preserve the current write scope for a same-domain correction. Select advertised logical subscopes only for an intended change.' },
               publicContracts: { type: 'array', items: { type: 'string' } },
               dependsOn: { type: 'array', items: { type: 'string' }, description: 'Omit to preserve predecessors on same-domain corrections. Use [] only to remove existing dependencies.' },
@@ -515,6 +516,8 @@ function dispatchToolCall(
       }
       const rawRevisions = Array.isArray(args['workOrderRevisions']) ? args['workOrderRevisions'] : [];
       const workOrderRevisions = rawRevisions.filter(isPlainObject).map((r) => {
+        const fullDomainReason = typeof r['fullDomainReason'] === 'string' ? r['fullDomainReason'].trim() : '';
+        if (fullDomainReason.length > 500) throw new Error('Keep fullDomainReason within 500 characters.');
         const rc = r['complexity'];
         const complexity: TaskComplexity | undefined =
           rc === 'simple' || rc === 'standard' || rc === 'complex' ? rc : undefined;
@@ -524,6 +527,7 @@ function dispatchToolCall(
           purpose: String(r['purpose'] ?? ''),
           acceptanceCriteria: strArr(r['acceptanceCriteria']),
           domainIds: strArr(r['domainIds']),
+          coordinatorScope: { fullDomainReason },
           ...(Array.isArray(r['subscopeIds']) ? { subscopeIds: strArr(r['subscopeIds']) } : {}),
           ...(Array.isArray(r['publicContracts']) ? { publicContracts: strArr(r['publicContracts']) } : {}),
           ...(Array.isArray(r['dependsOn']) ? { dependsOn: strArr(r['dependsOn']) } : {}),

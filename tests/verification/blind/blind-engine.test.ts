@@ -4,7 +4,8 @@ import * as path from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { resolveBlindConsensusConfig } from '../../../src/verification/blind/blind-consensus.js';
 import { computePanelVerdict, normalizeDeterministicVerificationForBlind, reverifyTrial, runBlindTrial, specHasSemanticContractsSection } from '../../../src/verification/blind/blind-engine.js';
-import { DEFAULT_CONFIG } from '../../../src/config.js';
+import { issueOrReviseWorkOrder } from '../../../src/governance/protocol/protocol-ledger.js';
+import { DEFAULT_CONFIG, loadConfig } from '../../../src/config.js';
 import { verifyWorkspace } from '../../../src/verification/evidence/verifier.js';
 import { withStateDb } from '../../../src/infrastructure/database/state-db.js';
 import { withVerifyLock } from '../../../src/execution/worktree/worktree-locks.js';
@@ -46,6 +47,57 @@ const passingBlackbox = {
 };
 
 describe('computePanelVerdict & runBlindTrial', () => {
+  it('rejects a concurrent WorkOrder revision, then verifies its new contract just once through merge', async () => {
+    const { repo, config } = await createSampleTargetRepo();
+    const slug = 'manual-audit';
+    const trace = path.join(repo, '.crucible-runtime', 'check-count');
+    config.verifyCommands = [{ name: 'integration', tier: 'full',
+      command: `node -e "require('fs').appendFileSync(process.argv[1], 'x')" "${trace.replaceAll('\\', '/')}"` }];
+    fs.writeFileSync(path.join(repo, 'crucible.config.json'), JSON.stringify(config));
+    fs.mkdirSync(path.join(repo, 'docs/ontology'), { recursive: true });
+    fs.writeFileSync(path.join(repo, 'docs/ontology/engine.md'),
+      '# Ontology: Engine\n- **Status:** active\n- **AppliesTo:** src/**\n## Responsibility\nCompute values.\n');
+    await runGit(repo, ['add', '.']);
+    await runGit(repo, ['commit', '-m', 'prepare']);
+    const issue = (criterion: string) => issueOrReviseWorkOrder(repo, {
+      id: slug, title: 'Improve math', purpose: 'Expose numeric constant', acceptanceCriteria: [criterion],
+      domainIds: ['engine'], targetFiles: ['src/math.ts'], mergeApproval: 'manual',
+    });
+    issue('Export correct value');
+    const { worktreePath } = await startWorktree({ repoRoot: repo, slug, baseRef: 'main' });
+    fs.writeFileSync(path.join(worktreePath, 'src/math.ts'), 'export const value = 3;\n');
+    await runGit(worktreePath, ['add', '.']);
+    await runGit(worktreePath, ['commit', '-m', 'candidate']);
+    const runner: RunnerRegistry['agy'] = async r => ({ parsedJson: acceptAudit, observedModel: r.model });
+    const review = () => runBlindTrial({ repoRoot: repo, slug, config: loadConfig(repo), mode: 'audit', noCache: true,
+      runners: { agy: runner, codex: runner, claude: runner } });
+    let first: ReturnType<typeof review> | undefined;
+    await withVerifyLock(repo, async () => {
+      first = review();
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline && !withStateDb(repo, db => db.listTaskEvents({ slug })
+        .some(e => e.eventType === 'verify_wait_start'), { readonly: true })) {
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      issue('Export the exact value three');
+    });
+    expect((await first)?.canMerge).toBe(false);
+    expect(readTaskStatus(repo, slug)?.note).toContain('revised during review');
+    expect((await review()).canMerge).toBe(true);
+    expect(fs.readFileSync(trace, 'utf8')).toBe('xx');
+    await acceptWorktree({ repoRoot: repo, slug, brainDir: path.join(repo, '.crucible-runtime', 'brain') });
+    expect(fs.readFileSync(trace, 'utf8')).toBe('xx');
+    const receipt = JSON.parse(fs.readFileSync(path.join(repo, '.crucible-runtime/verify-evidence', slug + '.json'), 'utf8'));
+    expect(receipt.mergeVerification.mode).toBe('reused');
+    withStateDb(repo, db => {
+      expect(db.getWorkOrder(slug)?.status).toBe('MERGED');
+      expect(db.getOrchestratorItemBySlug(slug)?.stage).toBe('MERGED');
+      expect(db.listProtocolMessages({kind:'integration_outcome', workOrderId:slug})).toMatchObject([
+        {status:'MERGED', headSha:receipt.commitSha},
+      ]);
+    }, {readonly:true});
+  });
+
   it.each(['cached', 'provided', 'raw', 'unbound', 'semantic', 'loc-cap', 'unchanged', 'accept', 'rebase'])('checks npm fallback reuse against the current config (%s)', async stage => {
     const { repo, config } = await createSampleTargetRepo();
     const slug = 'changed-verification';

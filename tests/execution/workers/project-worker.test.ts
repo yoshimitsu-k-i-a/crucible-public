@@ -11,7 +11,7 @@ import { executePlan } from '../../../vscode-extension/src/orchestration/project
 import type { VscodeApi } from '../../../vscode-extension/src/shared/vscode-api.js';
 
 const id = 'meshy', sid = 's-a', manifest = '.crucible/workers/meshy/worker.json';
-const raw = fs.readFileSync('examples/sample/'+manifest);
+const raw = fs.readFileSync('tests/execution/workers/fixtures/meshy.json');
 const d = JSON.parse(raw.toString());
 let root: string, tree: string;
 const png = Buffer.from('89504e470d0a1a0a','hex');

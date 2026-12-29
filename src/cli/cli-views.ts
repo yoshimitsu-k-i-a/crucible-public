@@ -63,7 +63,7 @@ export function renderDoctorMarkdown(params: DoctorMarkdownParams): string {
       `| Action Needed | ${safeNum(h.ambient.actionNeededCount)} |`,
       `| Top Bottleneck | [${safeText(tb.severity)}] ${escMd(tb.label)} — ${escMd(tb.detail)} |`,
       `| State DB | ${h.runtimeHygiene.hasStateDb ? `present (${safeNum(h.runtimeHygiene.stateDbSizeBytes ?? 0)} bytes)` : 'missing'} |`,
-      `| Worktrees | active=${safeNum(h.runtimeHygiene.worktrees.activeCount)}, orphan=${safeNum(h.runtimeHygiene.worktrees.orphanCount)} |`,
+      `| Worktrees | active=${safeNum(h.runtimeHygiene.worktrees.activeCount)}, orphan=${safeNum(h.runtimeHygiene.worktrees.orphanCount)}, retained=${safeNum(h.runtimeHygiene.worktrees.retainedCount)} |`,
       `| Harness Active | ${escMd(diagnostics.harness.activeLayers.join(', ') || 'none')} |`,
       `| Cost Split | EXEC ¥${safeNum(cs.execJpy)} (${safeNum(cs.execSharePct, 1)}%) / CONSULT ¥${safeNum(cs.consultJpy)} (${safeNum(cs.consultSharePct, 1)}%) |`,
       `| Test Hygiene (Advisory) | ${safeNum(th.testLines)}/${safeNum(th.productionLines)} LOC (${safeNum(th.testToProdRatio, 2)}x, ${safeNum(th.testFiles)} files); oversized=${safeNum(th.oversizedTestFiles.length)}; mirrors=${safeNum(th.totalMirrorFindings)} [${safeText(th.mode)}] |`,

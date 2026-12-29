@@ -5,7 +5,7 @@ import { auditKnowledgeStore, DEFAULT_KNOWLEDGE_DIR } from '../../intelligence/k
 import { resolveOntologyConfig } from '../../governance/ontology/ontology-catalog.js';
 import { resolveRubricConfig } from '../../verification/review/rubric-catalog.js';
 import { getStateDbPath, withStateDb, type StateDbHandle } from '../../infrastructure/database/state-db.js';
-import type { ActiveTaskStatus, TaskPhase } from '../../infrastructure/database/state-snapshot.js';
+import { readTaskLifecycles, type ActiveTaskStatus, type TaskPhase } from '../../infrastructure/database/state-snapshot.js';
 import { buildSubsystemsBoardSnapshot, resolveSubsystemDefinitions } from '../../verification/evidence/subsystem-evidence.js';
 import { collectTestHygieneSnapshot, resolveTestHygieneConfig } from '../../verification/evidence/test-hygiene.js';
 import type { CrucibleConfig, ProviderKind, TestHygieneConfig, TestHygieneSnapshot, TrialRecord, VerifyCommandConfig } from '../../types.js';
@@ -62,7 +62,10 @@ export interface DashboardHealthFreshness {
 export interface DashboardHealthStalledTask { slug: string; phase: TaskPhase; updatedAt: string; ageMs: number; }
 export interface DashboardHealthRuntimeHygiene {
   hasStateDb: boolean; stateDbSizeBytes: number | null;
-  worktrees: { activeCount: number; orphanCount: number; orphanSlugs: string[] };
+  worktrees: {
+    activeCount: number; orphanCount: number; orphanSlugs: string[];
+    retainedCount?: number; retainedSlugs?: string[];
+  };
   stalledTasks: DashboardHealthStalledTask[];
 }
 export interface DashboardHealthFinding {
@@ -487,12 +490,16 @@ export function buildDashboardHealthSnapshot(repoRoot: string, options?: BuildDa
   const { verification, grossJpy } = computeVerificationSection(root, cfg, readLedgerEntriesReadonly(root, hasStateDb, paths.usageLedgerRel), paths.discardsDir);
   const trials = readTrialsReadonly(root, hasStateDb, paths.trialsDir), trialBySlug = new Map<string, TrialRecord>(trials.map((t) => [t.slug, t]));
 
+  const statusBySlug = readMergedTaskStatuses(root, hasStateDb);
+  const onDiskSlugs = listWorktreeSlugs(root);
+  const lifecycles = readTaskLifecycles(root, [...onDiskSlugs, ...statusBySlug.keys(), ...trials.filter(t => t.pendingEvaluators?.length).map(t => t.slug)]);
+  const isRetired = (slug: string) => lifecycles.has(slug) && lifecycles.get(slug) !== 'active';
   const configuredEvaluators: DashboardHealthEvaluatorInfo[] = (cfg.evaluators ?? []).map((ev) => ({
     id: ev.id, label: ev.label, provider: ev.provider, model: ev.model,
     required: ev.required, quotaExempt: ev.quotaExempt, hasQuotaFallback: Boolean(ev.quotaFallback),
   }));
   const deferredQuotaTrials: DashboardHealthDeferredTrial[] = trials
-    .filter((t) => Array.isArray(t.pendingEvaluators) && t.pendingEvaluators.length > 0)
+    .filter((t) => lifecycles.get(t.slug) !== 'discarded' && Array.isArray(t.pendingEvaluators) && t.pendingEvaluators.length > 0)
     .map((t) => ({ slug: t.slug, evaluators: [...t.pendingEvaluators], updatedAt: t.updatedAt }));
   const recentTrials = trials.slice(0, LATEST_TRIALS_LIMIT);
   const trialsSummary: DashboardHealthTrialsSummary = {
@@ -504,18 +511,23 @@ export function buildDashboardHealthSnapshot(repoRoot: string, options?: BuildDa
     fallbackUsedCount: recentTrials.filter(trialUsedFallback).length,
   };
 
-  const statusBySlug = readMergedTaskStatuses(root, hasStateDb);
-  const onDiskSlugs = listWorktreeSlugs(root);
   const registeredSet = new Set(listRegisteredWorktreeSlugs(root));
-  const unregisteredSlugs = onDiskSlugs.filter((slug) => !registeredSet.has(slug));
-  const untrackedRegisteredSlugs = onDiskSlugs.filter((slug) => registeredSet.has(slug) && !statusBySlug.has(slug) && !trialBySlug.has(slug));
-  const orphanSlugs = onDiskSlugs.filter((slug) => !registeredSet.has(slug) || (!statusBySlug.has(slug) && !trialBySlug.has(slug)));
-  const worktrees = { activeCount: onDiskSlugs.length - orphanSlugs.length, orphanCount: orphanSlugs.length, orphanSlugs };
+  const retainedSlugs = onDiskSlugs.filter(slug => registeredSet.has(slug) && isRetired(slug));
+  const orphanSlugs = onDiskSlugs.filter(slug => !registeredSet.has(slug)
+    || (!lifecycles.has(slug) && !statusBySlug.has(slug) && !trialBySlug.has(slug)));
+  const unregisteredSlugs = orphanSlugs.filter(slug => !registeredSet.has(slug));
+  const untrackedRegisteredSlugs = orphanSlugs.filter(slug => registeredSet.has(slug));
+  const worktrees = {
+    activeCount: onDiskSlugs.length - orphanSlugs.length - retainedSlugs.length,
+    orphanCount: orphanSlugs.length, orphanSlugs,
+    ...(retainedSlugs.length ? { retainedCount: retainedSlugs.length, retainedSlugs } : {}),
+  };
 
+  for (const slug of statusBySlug.keys()) if (isRetired(slug)) statusBySlug.delete(slug);
   const effectivePhases = new Map<string, TaskPhase>();
   for (const [slug, st] of statusBySlug) effectivePhases.set(slug, st.phase);
   for (const slug of onDiskSlugs) {
-    if (registeredSet.has(slug) && !effectivePhases.has(slug) && trialBySlug.has(slug)) {
+    if (!isRetired(slug) && registeredSet.has(slug) && !effectivePhases.has(slug) && trialBySlug.has(slug)) {
       effectivePhases.set(slug, trialBySlug.get(slug)!.canMerge ? 'REVIEW_PASSED' : 'REVIEW_ACTION_NEEDED');
     }
   }

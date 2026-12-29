@@ -354,6 +354,8 @@ export async function runCli(argv: string[] = process.argv.slice(2), deps: CliDe
       writeOut(`${[
         'Crucible — Isolated Workers + On-Demand Independent Quality Review',
         'Commands: environment plan|approve|prepare <profile> [digest] | diagnose [--json] [--md]',
+        '          reconcile retired [--apply --ids ID,ID] [--repo <path>] [--json] (preview by default)',
+        '          reconcile history [--apply --task SLUG --expected-head SHA] [--repo <path>] [--json]',
         '          storage [--json] [--repo <path>] (read-only runtime and Git worktree inventory)',
         '          config migrate [--repo <path>] [--apply] [--json] (preview by default)',
         '          maintenance status | maintenance diagnose (Git inventory without SQLite)',
@@ -386,6 +388,10 @@ export async function runCli(argv: string[] = process.argv.slice(2), deps: CliDe
     }
 
     const repoRoot = normalizeWinPath(readFlag(rest, '--repo') ?? deps.cwd ?? process.cwd()), pos = positionalArgs(rest);
+  if (command === 'reconcile') {
+    const { runReconcile } = await import('./cli/retirement.js');
+    return await runReconcile(repoRoot, rest, writeOut);
+  }
   if (command === 'storage') {
     const { storageInventory, renderStorage } = await import('./cli/storage.js');
     const report = storageInventory(repoRoot);

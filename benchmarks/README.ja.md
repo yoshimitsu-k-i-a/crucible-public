@@ -1,5 +1,7 @@
 # 実測データの読み方
 
+[Test selection and review quality](verification.md)
+
 [集計表](RESULTS.md) ・ [実験手順と制約](README.md) ・ [各列の定義](DATA.md)
 
 リポジトリ直下で `node benchmarks/report.mjs --check` を実行すると、公開データから計算した表と保存済みの表を照合できます。`npm run benchmarks` は表を再生成します。モデルへの通信は発生しません。公開対象は匿名化した計測値で、元の非公開プロジェクトを使うモデル実行の再現には対応していません。

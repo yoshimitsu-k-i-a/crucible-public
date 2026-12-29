@@ -57,6 +57,21 @@ const HOTSPOT_FILES = new Set([
   'scripts/run-tests.mjs',
 ]);
 
+// File reads are not module imports. Scope only audited fixtures with a live reader;
+// an unknown file or a stale reader registration must still trigger the full suite.
+const FIXTURE_READERS = new Map([
+  ['tests/execution/workers/fixtures/meshy.json', 'tests/execution/workers/project-worker.test.ts'],
+]);
+
+function isRegularFixture(root, file) {
+  try {
+    const physical = path.join(fs.realpathSync(root), file);
+    return fs.lstatSync(physical).isFile() && fs.realpathSync(physical) === physical;
+  } catch {
+    return false;
+  }
+}
+
 const HUB_BARRIER_FILES = new Set(['src/cli.ts']);
 
 const DOC_ONLY_EXACT_FILES = new Set([
@@ -125,6 +140,7 @@ function resolveRelativeSpecifier(fromFileRel, specifier, allFilesSet) {
   }
   const fromDir = path.posix.dirname(fromFileRel);
   const joined = path.posix.normalize(fromDir === '.' ? cleanSpec : path.posix.join(fromDir, cleanSpec));
+  if (FIXTURE_READERS.has(joined)) return joined;
   if (!joined || joined === '..' || joined.startsWith('../')) return undefined;
 
   const candidates = [];
@@ -209,6 +225,11 @@ function extractRuntimeModuleSpecifiers(fileRel, content) {
       if (ts.isStringLiteralLike(firstArg)) {
         const isDynamicImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
         const isRequire = ts.isIdentifier(node.expression) && node.expression.text === 'require';
+        const fn = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
+        if (ts.isIdentifier(fn) && (fn.text === 'readFileSync' || fn.text === 'readFile') &&
+            FIXTURE_READERS.has(firstArg.text)) {
+          specifiers.push(firstArg.text);
+        }
         if (isDynamicImport || isRequire) {
           specifiers.push(firstArg.text);
         }
@@ -276,7 +297,7 @@ export function buildReverseImportGraph(repoRoot) {
       continue;
     }
     for (const specifier of extractRuntimeModuleSpecifiers(fileRel, content)) {
-      const targetRel = resolveRelativeSpecifier(fileRel, specifier, allFilesSet);
+      const targetRel = FIXTURE_READERS.has(specifier) ? specifier : resolveRelativeSpecifier(fileRel, specifier, allFilesSet);
       if (!targetRel || targetRel === fileRel) continue;
       let set = reverseSets.get(targetRel);
       if (!set) {
@@ -318,10 +339,12 @@ export function resolveTestSelection({ repoRoot, changedFiles, forceFull = false
   }
   const { allTests, reverseDeps } = buildReverseImportGraph(repoRoot);
   const root = path.resolve(repoRoot);
+  const impacts = [];
+  const layerTests = layer === 'all' ? allTests : allTests.filter(t => classifyTestLayer(root, t) === layer);
+  const inLayer = new Set(layerTests);
   const applyLayerFilter = (selection) => {
-    if (layer === 'all') return selection;
-    const layerTests = allTests.filter((t) => classifyTestLayer(root, t) === layer);
-    const filtered = selection.selectedTests.filter((t) => classifyTestLayer(root, t) === layer);
+    if (layer === 'all') return { ...selection, layer, impacts };
+    const filtered = selection.selectedTests.filter(t => inLayer.has(t));
     if (filtered.length === 0) {
       return {
         mode: 'skipped',
@@ -329,7 +352,8 @@ export function resolveTestSelection({ repoRoot, changedFiles, forceFull = false
         selectedTests: [],
         totalTests: layerTests.length,
         changedFiles: selection.changedFiles,
-        matchedHotspots: [],
+        matchedHotspots: selection.matchedHotspots,
+        impacts,
         layer,
       };
     }
@@ -343,6 +367,7 @@ export function resolveTestSelection({ repoRoot, changedFiles, forceFull = false
       totalTests: layerTests.length,
       changedFiles: selection.changedFiles,
       matchedHotspots: selection.matchedHotspots,
+      impacts,
       layer,
     };
   };
@@ -353,6 +378,7 @@ export function resolveTestSelection({ repoRoot, changedFiles, forceFull = false
     ? normalizeChangedList(changedFiles)
     : (parsedEnvChanged?.files ?? []);
 
+  const fullFor = (file, reason) => impacts.push({ file, reason, testCount: layerTests.length });
   const makeFull = (reason, matchedHotspots = []) => applyLayerFilter({
     mode: 'full',
     reason,
@@ -378,6 +404,7 @@ export function resolveTestSelection({ repoRoot, changedFiles, forceFull = false
   const relevantChanged = normalizedChanged.filter((f) => !isGovernancePath(f));
   const matchedHotspots = relevantChanged.filter((f) => HOTSPOT_FILES.has(f));
   if (matchedHotspots.length > 0) {
+    for (const file of matchedHotspots) fullFor(file, 'hotspot');
     return makeFull(`full (hotspot: ${matchedHotspots.join(', ')})`, matchedHotspots);
   }
 
@@ -386,9 +413,15 @@ export function resolveTestSelection({ repoRoot, changedFiles, forceFull = false
   for (const file of relevantChanged) {
     const docOnly = isDocOnlySafeSkip(file);
     if (!docOnly && !fs.existsSync(path.join(root, file))) {
+      fullFor(file, 'deleted/missing');
       return makeFull(`full (deleted/missing file: ${file})`);
     }
 
+    const reader = FIXTURE_READERS.get(file);
+    if (reader && (!isRegularFixture(root, file) || !allTestsSet.has(reader) || !reverseDeps[file]?.includes(reader))) {
+      fullFor(file, 'unverified fixture reader');
+      return makeFull(`full (unverified fixture reader: ${file})`);
+    }
     const perFileTests = new Set();
     const visited = new Set([file]);
     const reachedBarriers = new Set();
@@ -419,8 +452,15 @@ export function resolveTestSelection({ repoRoot, changedFiles, forceFull = false
     }
 
     if (!docOnly && perFileTests.size === 0) {
+      fullFor(file, 'unmapped');
       return makeFull(`full (unmapped changed file: ${file})`);
     }
+    let reason = 'dependency';
+    if (reader) reason = 'fixture';
+    else if (allTestsSet.has(file)) reason = 'test';
+    else if (getExplicitTestEdges(file).length) reason = 'explicit';
+    else if (!perFileTests.size) reason = 'documentation';
+    impacts.push({ file, reason, testCount: [...perFileTests].filter(t => inLayer.has(t)).length });
     for (const t of perFileTests) selectedSet.add(t);
   }
 
@@ -650,6 +690,10 @@ export function buildTestProfileFromVitestJson({ report, repoRoot, selection, wa
     ...(dirtyDigest ? { dirtyDigest } : {}),
     mode: selection.mode,
     reason: selection.reason,
+    layer: selection.layer ?? 'all',
+    impacts: selection.impacts ?? [],
+    selectedTests: selection.selectedTests,
+    matchedHotspots: selection.matchedHotspots,
     changedFilesCount: Array.isArray(selection.changedFiles) ? selection.changedFiles.length : 0,
     selectedFileCount,
     totalFileCount: selection.totalTests,
@@ -992,6 +1036,13 @@ export async function runCli(argv = process.argv.slice(2), opts = {}) {
     ? path.resolve(repoRoot, parsed.profileOut)
     : path.join(repoRoot, '.crucible-runtime', 'test-profile.json');
 
+  // Keep the latest profile for existing dashboard readers, and retain each verification layer independently.
+  const saveLayer = (profile) => {
+    if (parsed.profileOut || parsed.layer === 'all') return;
+    const file = path.join(repoRoot, '.crucible-runtime', `test-profile.${parsed.layer}.json`);
+    try { writeTestProfileAtomic(file, profile); }
+    catch (err) { console.warn(`[test-profile] Cannot save ${file}: ${err.message}`); }
+  };
   const hasEnvScopeOverride =
     Boolean(env?.CRUCIBLE_CHANGED_FILES) ||
     env?.CRUCIBLE_TEST_FULL === '1' ||
@@ -1013,6 +1064,11 @@ export async function runCli(argv = process.argv.slice(2), opts = {}) {
     env,
   });
 
+  if ((parsed.dryRun || parsed.showProfile) && !parsed.jsonOutput) {
+    for (const { file, reason, testCount } of selection.impacts) {
+      console.log(`[test-impact] ${file} (${reason}, ${testCount} files)`);
+    }
+  }
   if (parsed.dryRun) {
     if (parsed.jsonOutput) {
       console.log(JSON.stringify(selection, null, 2));
@@ -1034,6 +1090,7 @@ export async function runCli(argv = process.argv.slice(2), opts = {}) {
       candidate,
     });
     try { writeTestProfileAtomic(profilePath, skippedProfile); } catch { /* best-effort */ }
+    saveLayer(skippedProfile);
     if (parsed.showProfile) console.log(formatProfileTable(skippedProfile, 15));
     return 0;
   }
@@ -1095,6 +1152,7 @@ export async function runCli(argv = process.argv.slice(2), opts = {}) {
     });
     if (persisted.ok) {
       profile = persisted.profile;
+      saveLayer(profile);
       const durationsPath = path.join(repoRoot, '.crucible-runtime', 'test-durations.json');
       try { updateTestDurationCache(durationsPath, persisted.profile); } catch { /* best-effort */ }
     }

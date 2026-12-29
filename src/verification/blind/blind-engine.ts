@@ -1654,6 +1654,9 @@ export async function runBlindTrial(params: {
     }
   }
 
+  // Pin the WorkOrder before reading its projected spec. A revision during verification
+  // must invalidate this review even if the Git candidate did not change.
+  const startManagedBaseline = getEvaluationBaseline(root, params.slug, params.config);
   const resolvedSpecPath = params.specContentOverride !== undefined ? undefined : resolveTaskSpecPath(root, worktreePath, params.slug, params.config);
   const specContent = params.specContentOverride !== undefined
     ? params.specContentOverride
@@ -1744,7 +1747,6 @@ export async function runBlindTrial(params: {
   let cacheSpecHash = '';
   let cacheConfigFingerprint = '';
   let blindChangedFiles: string[] = [];
-  let startManagedBaseline: ReturnType<typeof getEvaluationBaseline> = null;
   let reviewedAlertIds: string[] = [];
   let protocolFailure: string | null = null;
   try {
@@ -1770,8 +1772,8 @@ export async function runBlindTrial(params: {
         reusable = undefined;
       }
     }
-    if (!params.preVerified && reusable && (!params.config.verifyCommands ||
-      reusable.steps.some(step => step.skipped && step.detail === 'skipped (no matching changed files)'))) {
+    // Configured commands can depend on the spec and verification surface even without skipped steps.
+    if (!params.preVerified && reusable) {
       const { contractHash, contract } = buildTaskContract({
         slug: params.slug, baseRef, specMarkdown: specContent, config: params.config,
       });
@@ -1851,7 +1853,6 @@ export async function runBlindTrial(params: {
     }
 
     let diffHash = '', ontologyHash = '', evidenceHash = '', specHash = '', configFingerprint = '';
-    startManagedBaseline = verifyRes.passed ? getEvaluationBaseline(root, params.slug, params.config) : null;
     if (startManagedBaseline?.workOrder.status === 'PAUSED') {
       reviewedAlertIds = getOpenAlertsAndEscalationsForWorkOrder(root, params.slug).alerts.map(a => a.id);
     }

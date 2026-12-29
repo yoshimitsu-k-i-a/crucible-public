@@ -1,3 +1,4 @@
+import { retainedOverview } from '../../infrastructure/database/retained-overview.cases.js';
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -288,7 +289,7 @@ describe('dashboard health snapshot & API', () => {
     expect(snap.findings.some((f) => f.id === 'blind-deferred-quota' && f.category === 'review')).toBe(true);
   });
 
-  it('detects orphan worktrees vs active worktrees and stalled running tasks > 2 hours', () => {
+  function makeWorktreeRepo() {
     const root = makeTempRepo({ withDb: true });
     const git = (args: string[]) => execFileSync('git', args, { cwd: root, windowsHide: true });
     git(['init', '-b', 'main']);
@@ -298,6 +299,56 @@ describe('dashboard health snapshot & API', () => {
     git(['commit', '-m', 'init']);
     const wtBase = path.join(root, '.crucible-runtime', 'worktrees');
     fs.mkdirSync(wtBase, { recursive: true });
+    return { root, git, wtBase };
+  }
+
+  it('reports retained checkouts separately, ignores obsolete action flags and preserves live sessions', () => {
+    const { root, git, wtBase } = makeWorktreeRepo();
+    const now = '2026-12-07T01:00:00.000Z';
+    const snapshot = () => buildDashboardHealthSnapshot(root, { config: DEFAULT_CONFIG, nowMs: Date.parse(now) + 10_800_000 });
+    for (const slug of ['merged', 'discarded', 'cancelled', 'running']) {
+      git(['worktree', 'add', '--detach', path.join(wtBase, slug), 'HEAD']);
+    }
+    fs.mkdirSync(path.join(wtBase, 'remnant'));
+    withStateDb(root, db => {
+      for (const slug of ['merged', 'discarded', 'running', 'remnant']) {
+        db.upsertOrchestratorItem({
+          id: slug, slug, title: slug, requestText: slug, sourceChatId: null, complexity: 'standard',
+          stage: slug === 'merged' ? 'MERGED' : 'DISCARDED', scopeGlobs: [], dependsOn: [],
+          gatePolicy: { designApproval: 'manual', mergeApproval: 'manual' }, priority: 0, activeSessionId: null,
+          specPath: null, blockedReason: null, createdAt: now, updatedAt: now,
+        });
+      }
+      db.upsertWorkOrder({
+        id: 'cancelled', revision: 1, title: 'cancelled', purpose: 'cancelled', acceptanceCriteria: [], domainIds: [],
+        publicContracts: [], dependsOn: [], nonGoals: [], status: 'CANCELLED', rulingRef: null, baselineHash: 'base',
+        physicalScopeGlobs: [], complexity: 'standard', attachmentIds: [], sessionId: null, createdAt: now, updatedAt: now,
+      });
+      db.upsertOrchestratorSession({
+        id: 'live', itemId: 'running', slug: 'running', lane: 'impl', status: 'RUNNING',
+        claimedScopes: [], workerRef: null, startedAt: now, endedAt: null, note: null,
+      });
+    });
+    writeTrialFile(root, makeTrial('discarded', { canMerge: false, pendingEvaluators: ['reviewer'] }));
+    writeStatusFile(root, {
+      slug: 'merged', phase: 'WORKER_RUNNING', headSha: null, verifiedSha: null,
+      verifyPassed: null, verifyAttempts: 0, note: 'obsolete mirror', updatedAt: now,
+    });
+
+    const snap = snapshot();
+    expect(snap.runtimeHygiene.worktrees).toEqual({
+      activeCount: 1, retainedCount: 3, retainedSlugs: ['cancelled', 'discarded', 'merged'],
+      orphanCount: 1, orphanSlugs: ['remnant'],
+    });
+    expect(snap.runtimeHygiene.stalledTasks).toEqual([]);
+    expect(snap.ambient.actionNeededCount).toBe(0);
+    expect(snap.blindAndEvaluators.deferredQuotaTrials).toEqual([]);
+    expect(snap.findings.find(f => f.id === 'runtime-orphan-worktrees')?.detail).toContain('remnant');
+    expect(fs.existsSync(path.join(wtBase, 'cancelled', 'src', 'app.ts'))).toBe(true);
+  });
+
+  it('detects orphan worktrees vs active worktrees and stalled running tasks > 2 hours', () => {
+    const { root, git, wtBase } = makeWorktreeRepo();
     for (const slug of ['orphan-wt', 'status-wt', 'trial-wt']) {
       git(['worktree', 'add', '--detach', path.join(wtBase, slug), 'HEAD']);
     }
@@ -379,3 +430,5 @@ describe('dashboard health snapshot & API', () => {
     expect('targetSubView' in finding!).toBe(false);
   });
 });
+
+describe('retained overview', retainedOverview);

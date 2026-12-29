@@ -276,8 +276,7 @@ describe('Markdown fence integration & ChatViewProvider Webview interaction', ()
     const webHtml = buildChatWebviewHtml('mmd-1');
     expect(webHtml).toContain("style-src 'nonce-mmd-1'");
     expect(webHtml).not.toContain('unsafe-inline');
-    expect(webHtml).toContain('.mermaid-canvas{padding:10px;max-width:100%;overflow-x:auto');
-    expect(webHtml).toContain('.mermaid-canvas svg{display:block;max-width:100%;height:auto;margin:0 auto}');
+    // Real SVG geometry and overflow are checked in the chat browser test (03).
     const script = /<script nonce="mmd-1">([\s\S]*?)<\/script>/.exec(webHtml)![1]!;
     expect(() => new Function(script)).not.toThrow();
 

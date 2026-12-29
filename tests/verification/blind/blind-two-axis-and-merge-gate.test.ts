@@ -28,7 +28,7 @@ const PNG_B = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00,
 
 const tempDirs: string[] = [];
 
-function initGitRepo(): { repo: string; baseSha: string } {
+function initGitRepo(withVitest = false): { repo: string; baseSha: string } {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'crucible-2axis-'));
   tempDirs.push(repo);
   const git = (args: string[]) => execFileSync('git', args, { cwd: repo, windowsHide: true, encoding: 'utf8' }).trim();
@@ -44,6 +44,9 @@ function initGitRepo(): { repo: string; baseSha: string } {
   );
   fs.writeFileSync(path.join(repo, '.gitignore'), 'node_modules/\n.crucible-runtime/\n', 'utf8');
   fs.writeFileSync(path.join(repo, 'src', 'calc.ts'), 'export const calc = () => 1;\n', 'utf8');
+  // Blackbox tooling belongs to the baseline, never to an already verified candidate.
+  if (withVitest) fs.writeFileSync(path.join(repo, 'package.json'),
+    JSON.stringify({ name: 'vis-tmp', devDependencies: { vitest: '^2.1.8' } }), 'utf8');
   git(['add', '.']);
   git(['commit', '-m', 'init']);
   const baseSha = git(['rev-parse', 'HEAD']);
@@ -199,7 +202,7 @@ describe('2-axis Q evaluation schema and audit bundle integration', () => {
   });
 
   it('delivers bound visual references to A (git-excluded) and Q, fails closed without stagingDir, reports unavailable Q honestly, and gates merge', async () => {
-    const { repo } = initGitRepo();
+    const { repo } = initGitRepo(true);
     const imgA = path.join(repo, 'before.png');
     const imgB = path.join(repo, 'after.png');
     fs.writeFileSync(imgA, PNG_A);
@@ -338,13 +341,6 @@ describe('2-axis Q evaluation schema and audit bundle integration', () => {
     expect(computePanelDisposition(true, trialUnavail.evaluatorResults, 4).canMerge).toBe(false);
 
     // 4. Blackbox-only mode with bound visuals reports unavailable
-    fs.writeFileSync(
-      path.join(forgeRes.worktreePath, 'package.json'),
-      JSON.stringify({ name: 'vis-tmp', devDependencies: { vitest: '^2.1.8' } }),
-      'utf8',
-    );
-    execFileSync('git', ['add', 'package.json'], { cwd: forgeRes.worktreePath, windowsHide: true });
-    execFileSync('git', ['commit', '-m', 'add vitest dep for blackbox mode'], { cwd: forgeRes.worktreePath, windowsHide: true });
     const bbOnly = await runBlindTrial({
       repoRoot: repo,
       slug: 'vis-conduit',

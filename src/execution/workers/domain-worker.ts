@@ -9,7 +9,7 @@ import { parseSpecForPlan } from '../../intelligence/indexing/code-index-spec.js
 import type { RunnerRequest, RunnerSuccess, SurgeonRequest, SurgeonResult } from '../../types.js';
 import { invokeAgyRunner } from '../runners/agy-runner.js';
 import { incompleteOutput, pageIndex, runPagedWorker, snapshotLimit } from './domain-pages.js';
-import { workerPromptBudget, isolatedTurn, PacketTooLarge, promptBudget as maxPacketBytes, selectDomainFiles } from './domain-selection.js';
+import { workerPromptBudget, isolatedTurn, PacketTooLarge, preferredInputBytes, promptBudget as maxPacketBytes, selectDomainFiles } from './domain-selection.js';
 
 export const inspectionHash = (text: string) => createHash('sha256').update(text.replaceAll('\r\n', '\n')).digest('hex');
 export const policy = '.crucible/domain-workers.json';
@@ -233,7 +233,7 @@ export function domainWorker(root: string, spec: string, slug: string, run: Run 
           owned: input ? files.filter(f => allowed.includes(f.path)) : files.slice(0, own.length),
           interfaces: input ? files.filter(f => !allowed.includes(f.path)) : files.slice(own.length) }),
       ].join('\n');
-      const prepare = (paths: string[]) => {
+      const prepare = (paths: string[], selectFirst = false) => {
         const files = snapshot(wt, paths, snapshotLimit);
         if (input) {
           for (const f of files) check(f.content !== null && inspectionHash(f.content) === expected.get(f.path),
@@ -251,6 +251,9 @@ export function domainWorker(root: string, spec: string, slug: string, run: Run 
           : paths === all ? manual : manual.filter(p => paths.includes(p));
         const prompt = promptFor(files, allowed, prior);
         const bytes = Buffer.byteLength(prompt);
+        // A pageable glob can still span the entire project. Narrow optional files
+        // before constructing an index repeated on every implementation turn.
+        if (selectFirst && bytes > preferredInputBytes) throw new PacketTooLarge('automatic scope', preferredInputBytes);
         const pages = bytes > promptBudget || files.some(f => Buffer.byteLength(f.content ?? '') > 64000)
           ? pageIndex(files) : undefined;
         if (!pages && bytes > promptBudget) {
@@ -268,19 +271,29 @@ export function domainWorker(root: string, spec: string, slug: string, run: Run 
           : all;
         check(eligible.length, 'no text targets in automatic scope; binary assets require a separate workflow');
         const pathsForTurn = eligible.length === all.length ? all : eligible;
-        try { return prepare(pathsForTurn); }
-        catch (error) {
-          if (!(error instanceof PacketTooLarge) || !automaticGlob) throw error;
-        }
         const required = own.filter(p => scope.allowedFiles.includes(p));
-        const fixed = snapshot(wt, required, promptBudget);
-        const budget = promptBudget - Buffer.byteLength(promptFor(fixed, required, ''));
-        if (budget < 0) throw new PacketTooLarge('required files and specification', promptBudget);
+        const canSelect = automaticGlob && eligible.length > 1 && eligible.length > required.length;
+        try { return prepare(pathsForTurn, canSelect); }
+        catch (error) {
+          if (!(error instanceof PacketTooLarge) || !canSelect) throw error;
+        }
+        const fixed = snapshot(wt, required, snapshotLimit);
+        let budget = promptBudget - Buffer.byteLength(promptFor(fixed, required, ''));
+        if (budget < 0) {
+          // Explicit inputs retain their pages even when they alone exceed the transport limit.
+          if (!pageIndex(fixed)) throw new PacketTooLarge('required files and specification', promptBudget);
+          budget = promptBudget - Buffer.byteLength(promptFor([], required, ''));
+          if (budget < 0) throw new PacketTooLarge('specification', promptBudget);
+        }
         const optional = eligible.filter(p => !required.includes(p));
         const candidates = inventory(wt, optional);
-        const paths = await selectDomainFiles(turn, slug, spec, required,
-          candidates.map(({path, bytes}) => ({path, bytes})), budget);
-        check(read(root, policy) === raw && digest(snapshot(wt, required, promptBudget)) === digest(fixed)
+        const choices = candidates.map(({path, bytes}) => ({
+          path, bytes,
+          ...(bytes > budget && bytes <= snapshotLimit && pageIndex(snapshot(wt, [path], snapshotLimit))
+            ? { paged: true } : {}),
+        }));
+        const paths = await selectDomainFiles(turn, slug, spec, required, choices, budget);
+        check(read(root, policy) === raw && digest(snapshot(wt, required, snapshotLimit)) === digest(fixed)
           && digest(inventory(wt, optional)) === digest(candidates), 'stale inputs');
         return prepare(paths);
       };

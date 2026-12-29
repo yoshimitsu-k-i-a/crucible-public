@@ -45,6 +45,12 @@ afterEach(() => {
 });
 
 describe('lintSpecMarkdown & auditSpecFile', () => {
+  it('recognizes the Purpose heading emitted by WorkOrder projection', () => {
+    const markdown = '## Purpose\nUpdate core.\n## Target Scope\n- src/core.ts\n## Acceptance Criteria\n- Verified.';
+    const result = lintSpecMarkdown({ repoRoot: mkTempRepo(), markdown, specPath: '.crucible-runtime/work-orders/grid.md' });
+    expect(result.errors.map(e => e.code)).not.toContain('MISSING_SECTION');
+  });
+
   it('passes cleanly on a well-formed spec and ignores legacy Goal headers', () => {
     const repo = mkTempRepo({
       'src/core.ts': 'export const c = 1;\n',

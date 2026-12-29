@@ -536,6 +536,9 @@ function cleanupDeletedChatSessionState(repoRoot: string, sessionId: string, pri
 
         const openMsgs = db.listProtocolMessages({ workOrderId: taskSlug, limit: 500 });
         for (const msg of openMsgs) {
+          // Canonical OPEN holds belong to every affected task. cancelWorkOrder
+          // already retired the exclusively owned ones in its transaction.
+          if (msg.status === 'OPEN' && (msg.kind === 'product_quality_alert' || msg.kind === 'human_decision_request')) continue;
           const st = msg.status.toLowerCase();
           if (st !== 'open' && st !== 'pending') continue;
           db.upsertProtocolMessage({

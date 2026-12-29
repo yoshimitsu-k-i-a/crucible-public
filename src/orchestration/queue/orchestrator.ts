@@ -1,3 +1,4 @@
+import { settleRetiredInTx } from '../../governance/protocol/retirement.js';
 import { relayPdmControl } from '../../governance/protocol/pdm-relay.js';
 import * as crypto from 'node:crypto';
 import { assertSafeSlug, isPlainObject, normalizeWinPath, SAFE_SLUG_PATTERN } from '../../config.js';
@@ -942,6 +943,9 @@ export function cancelOrchestratorItem(
   const result = withStateDb(repoRoot, (db) => db.runInTransaction(() => {
     const item = resolveItemByIdOrSlug(db, idOrSlug);
     const running = db.listOrchestratorSessions({ itemId: item.id, status: 'RUNNING' });
+    if (item.stage === 'MERGED' || db.getWorkOrder(item.slug)?.status === 'MERGED') {
+      throw Error('Cannot cancel an already merged task: ' + item.slug);
+    }
     relayPdmControl(db, item, 'cancel', 'DISCARDED', now);
     const cancelledSessions: OrchestratorSessionRecord[] = [];
     for (const s of running) {
@@ -964,6 +968,7 @@ export function cancelOrchestratorItem(
     if (wo && wo.status !== 'MERGED' && wo.status !== 'CANCELLED') {
       db.upsertWorkOrder({ ...wo, status: 'CANCELLED', updatedAt: now });
     }
+    settleRetiredInTx(db, item.slug, now);
     db.appendTaskEvent({ slug: item.slug, eventType: 'orchestrator_cancel', detail: `${item.id} reason=${reasonText}`, timestamp: now });
     return { item: updated, cancelledSessions };
   }));

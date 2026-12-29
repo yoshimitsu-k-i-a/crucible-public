@@ -6,7 +6,7 @@ import { assertSafeSlug, DEFAULT_CONFIG, DEFAULT_PROJECT_PATHS, resolveSpecRelPa
 import { deprecateKnowledgeCard, saveDiscardPitfallCard } from '../../intelligence/knowledge/knowledge-store.js';
 import { runLifecycleMaintenanceHook } from '../../governance/protocol/lifecycle.js';
 import { DEFAULT_ONTOLOGY_DIR, loadOntologyCatalog, removeOntologyPlaybookEntry, resolveOntologyConfig, resolveOntologyForPaths, sanitizeOntologyPlaybookEntry } from '../../governance/ontology/ontology-catalog.js';
-import { evaluateIntegrationEligibility, getEvaluationBaseline } from '../../governance/protocol/protocol-ledger.js';
+import { evaluateIntegrationEligibility, evaluateIntegrationEligibilityInTx, getEvaluationBaseline, recordIntegrationOutcomeInTx } from '../../governance/protocol/protocol-ledger.js';
 import { renderTrialMarkdown } from '../../observability/telemetry/report-renderer.js';
 import { assertWorktreeClean, listDirtyPaths, rebaseOnto, runGit, runGitRaw } from './git-client.js';
 import { assertSafeContainedSpecPath, getBranchName, getWorktreePath } from './worktree-paths.js';
@@ -768,6 +768,7 @@ function writeVerifyEvidenceReceiptSafe(
     commitSha: string | null;
     passed: boolean;
     accepted?: boolean;
+    mergeVerification?: VerifyEvidenceReceipt['mergeVerification'];
     changedFiles: readonly string[];
     steps: ReadonlyArray<{ step: string; passed: boolean; durationMs: number; skipped?: boolean }>;
   },
@@ -785,6 +786,7 @@ function writeVerifyEvidenceReceiptSafe(
       commitSha: input.commitSha?.trim() || null,
       passed: input.passed,
       ...(input.accepted ? { accepted: true } : {}),
+      ...(input.mergeVerification ? { mergeVerification: input.mergeVerification } : {}),
       changedFiles: normalizedFiles,
       steps: toCompactVerifySteps(input.steps),
     };
@@ -1213,6 +1215,7 @@ export async function acceptWorktree(params: { repoRoot: string; slug: string; a
     const baseSha = await runGit(root, ['rev-parse', baseRef]), mergeBase = await runGit(worktreePath, ['merge-base', baseRef, 'HEAD']);
     const specPath = resolveTaskSpecPath(root, worktreePath, slug, config);
     const statusReceipt = getStatusGateReceipt(status);
+    let mergeVerification: NonNullable<VerifyEvidenceReceipt['mergeVerification']>;
     const complete = status?.verifyPassed === true && !hasFastTierSkippedStep(status.verification?.steps);
     const historicalFailures = detectCandidateHistoricalGateFailures(status, headSha);
     if (historicalFailures.e2eFailed) {
@@ -1279,6 +1282,7 @@ export async function acceptWorktree(params: { repoRoot: string; slug: string; a
         : baseChangedFiles !== null && preRebaseVerified
           ? { tier: 'full' as const, scopeChangedFiles: Array.from(new Set([...changedFiles, ...baseChangedFiles])) }
           : { tier: 'full' as const, fullScope: true };
+      mergeVerification = { mode: verifyOptions.tier, reason: 'rebased onto updated base' };
       const verifyRes = await verifyWorkspace(worktreePath, withE2eEvidenceWriteGuardConfig(config, slug), { environmentOwner: { root, slug },
         ...verifyOptions,
         changedFiles,
@@ -1371,6 +1375,10 @@ export async function acceptWorktree(params: { repoRoot: string; slug: string; a
         semanticContractStatus: expectedGates.semanticContractStatus,
       });
       const receiptQualifiesCandidate = complete && status.verifiedSha === headSha && receiptCheck.ok;
+      mergeVerification = receiptQualifiesCandidate
+        ? { mode: 'reused', reason: 'complete matching gate receipt' }
+        : { mode: 'full', reason: statusReceipt && statusReceipt.verifyConfigHash !== computeVerifyConfigHash(config)
+          ? 'verifyConfigHash mismatch' : receiptCheck.reason ?? (!complete ? 'incomplete verification' : 'verifiedSha mismatch') };
       if (!receiptQualifiesCandidate) {
         const missingGates = [
           ...(expectedGates.e2eStatus === 'passed' ? ['Layer-2 E2E'] : []),
@@ -1475,6 +1483,29 @@ export async function acceptWorktree(params: { repoRoot: string; slug: string; a
       writeLedgerFn(root, newEntries, config, { excludeWorktrees: [slug] });
     }
 
+    // A manual main accept has no dispatch completion to close its queue item.
+    // Let active sessions and integration batches finish via their own transactions.
+    if (managedWoBaseline && baseRef === 'main') {
+      withStateDb(root, db => db.runInTransaction(() => {
+        const item = db.getOrchestratorItemBySlug(slug);
+        if (!item || item.sourceChatId !== 'orchestrator-main' || item.activeSessionId || item.integrationBatchId ||
+            (item.targetBranch && item.targetBranch !== 'main') ||
+            (item.stage !== 'AWAITING_MERGE_APPROVAL' && item.stage !== 'MERGE_QUEUED')) return;
+        const approval = evaluateIntegrationEligibilityInTx(db, root, {
+          workOrderId: slug, candidateSha: preRebaseHeadSha, targetBranch: baseRef, changedFiles,
+          minBlockingSeverity: config.minBlockingSeverity,
+        });
+        if (!approval.eligible || approval.workOrder?.revision !== managedWoBaseline.workOrder.revision ||
+            approval.workOrder.baselineHash !== managedWoBaseline.workOrder.baselineHash ||
+            approval.verdict?.headSha !== preRebaseHeadSha) {
+          throw new Error('Main merged but approval changed during integration. Inspect the ledger before reconciliation.');
+        }
+        const now = new Date().toISOString();
+        recordIntegrationOutcomeInTx(db, { workOrderId: slug, outcome: 'MERGED', mergedCommitSha,
+          summary: 'Accepted on main by direct merge.', now });
+        db.upsertOrchestratorItem({ ...item, stage: 'MERGED', blockedReason: null, updatedAt: now });
+      }));
+    }
     removeTaskStatus(root, slug);
     writeOverviewFn(root, { excludeWorktrees: [slug] });
     const rootSpecFiles = commitUntrackedRootSpec ? [specRel] : [];
@@ -1511,6 +1542,7 @@ export async function acceptWorktree(params: { repoRoot: string; slug: string; a
       commitSha: mergedCommitSha,
       passed: true,
       accepted: true,
+      mergeVerification,
       changedFiles,
       steps: latestVerifySteps ?? readExistingVerifyEvidenceSteps(root, slug) ?? [],
     });

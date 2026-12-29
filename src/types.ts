@@ -1045,6 +1045,7 @@ export interface VerifyEvidenceReceipt {
   commitSha: string | null;
   passed: boolean;
   accepted?: boolean;
+  mergeVerification?: { mode: 'reused' | 'fast' | 'full'; reason: string };
   changedFiles: string[];
   steps: Array<{ step: string; passed: boolean; durationMs: number; skipped?: boolean }>;
 }

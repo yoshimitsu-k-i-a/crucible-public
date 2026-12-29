@@ -296,3 +296,26 @@ describe('collectTestHygieneSnapshot', () => {
     expect(offSnap.warnings).toEqual([]);
   });
 });
+
+describe('verification responsibility reports', () => {
+  it('scores reversed choices separately and rejects duplicate or missing decisions', async () => {
+    const { reviewCases, scoreReviews } = await import(new URL('../../../scripts/qualitative-benchmark.mjs', import.meta.url).href);
+    const answers = reviewCases().map(({ id }: {id:string}) => ({ id, choice: 'A', reason: 'first' }));
+    expect(scoreReviews(answers).stablePairs).toBe(0);
+    expect(() => scoreReviews(answers.slice(1))).toThrow();
+    expect(() => scoreReviews([...answers.slice(1), answers[1]])).toThrow();
+    for (const a of answers) a.choice = 'tie';
+    expect(scoreReviews(answers).agreements).toBe(2);
+  });
+  it('rejects cross-revision inventories and lists unmeasured tests separately', async () => {
+    const { inventory } = await import(new URL('../../../scripts/test-inventory.mjs', import.meta.url).href);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'crucible-inventory-'));
+    try {
+      fs.mkdirSync(path.join(root, 'tests'));
+      fs.writeFileSync(path.join(root, 'tests', 'pending.test.ts'), '');
+      const p = {headCommit:'a',dirtyDigest:'d',testOutcomes:[],files:[]};
+      expect(() => inventory(root,p,{...p,dirtyDigest:'changed'},scanTestMirrorPatterns)).toThrow();
+      expect(inventory(root,p,p,scanTestMirrorPatterns).unmeasured).toEqual(['tests/pending.test.ts']);
+    } finally { fs.rmSync(root,{recursive:true,force:true}); }
+  });
+});

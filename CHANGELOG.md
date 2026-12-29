@@ -1,5 +1,13 @@
 # Release notes
 
+## 0.3.78 - Verification and external workflows
+
+- Separate external main-queue tasks from missing chat owners. Use the workspace decision picker to review pending requests.
+- Improve read-only project investigation when a consultation also references an external repository.
+- Keep approval history when tasks retire and limit unrelated quality holds. Record merge verification decisions.
+- Show test selection reasons and keep unit and integration profiles separately. See [verification benchmarks](benchmarks/verification.md).
+- Check actual Mermaid layout in a browser. Keep the English extension interface and the offline benchmark data.
+
 ## 0.3.76 · First public snapshot
 
 - English VS Code interface and offline motion comparison tool.

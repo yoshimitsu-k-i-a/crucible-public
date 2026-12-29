@@ -59,6 +59,7 @@ export function renderTrialMarkdown(trial: TrialRecord, minBlockingSeverity: Sev
   }
   if (trial.visualReview) {
     const v = trial.visualReview;
+    if (v.baseCapture) lines.push('', `- **Base capture:** \`${v.baseCapture.sha}\` · \`${v.baseCapture.artifactDir}\``);
     lines.push('', `- **Candidate capture:** \`${v.presetId}\` at \`${v.candidateSha}\` · \`${v.artifactDir}\``);
     v.pairs.forEach((p, i) => lines.push(`  - View ${i + 1} · \`${p.output}\` · target \`${p.targetHash.slice(0, 12)}\` · candidate \`${p.candidateHash.slice(0, 12)}\``));
   } else if (trial.visualAttachmentIds?.length) {

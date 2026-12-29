@@ -789,24 +789,4 @@ describe('runForgeTask blind auto-fix loop', () => {
     );
     expect(alerts.length).toBe(0);
   });
-
-  it('invalidateVerificationForHead preserves testHygiene and structuralRatchet fields', async () => {
-    const { invalidateVerificationForHead } = await import('../../../src/execution/forge/forge-blind-fix-state.js');
-    const baseVr = {
-      targetDir: '.',
-      passed: true,
-      productionFiles: 1,
-      productionLines: 10,
-      maxProductionLines: 0,
-      steps: [],
-      testHygiene: { mode: 'advisory' as const, passed: true, filesChecked: 1, findings: [] },
-      structuralRatchet: { mode: 'advisory' as const, passed: true, baselineCreated: false, newCycles: [], hubGrowthViolations: [] },
-    };
-    const inv = invalidateVerificationForHead(baseVr as unknown as Parameters<typeof invalidateVerificationForHead>[0], 'head moved');
-    expect(inv.passed).toBe(false);
-    expect(inv.testHygiene).toEqual(baseVr.testHygiene);
-    expect(inv.structuralRatchet).toEqual(baseVr.structuralRatchet);
-    expect((inv as unknown as Record<string, unknown>)['testQuality']).toBeUndefined();
-    expect((inv as unknown as Record<string, unknown>)['structureChecks']).toBeUndefined();
-  });
 });

@@ -1,3 +1,6 @@
+import { retirementPreview } from '../../cli/retirement.cases.js';
+import { integrationHistory } from '../../cli/integration-history.cases.js';
+import { retiredOrders } from './retirement.cases.js';
 import { evaluateSpecWriteGuard, formatWriteGuardPromptConstraint } from '../../../src/governance/write-guard/write-guard.js';
 import { execFileSync } from 'node:child_process';
 import { reviewInspectionInput } from '../../../src/governance/scope/approve-input.js';
@@ -457,6 +460,26 @@ describe('canonical protocol ledger (C1-C9)', () => {
     });
     expect(evaluateIntegrationEligibility(repo, { workOrderId: 'wo-agg', candidateSha: 'shaA2' }).eligible).toBe(true);
     expect(evaluateIntegrationEligibility(repo, { workOrderId: 'wo-disp', candidateSha: 'shaB2' }).eligible).toBe(true);
+  });
+
+  it('supersedes only an obsolete single-task governance prompt when revising its verdict', () => {
+    const repo = setupRepo();
+    const issue = () => issueOrReviseWorkOrder(repo, { id: 'guarded', title: 'Guarded', purpose: 'Adjust policy',
+      acceptanceCriteria: ['Keep the guard'], domainIds: ['aggregation'] }).workOrder;
+    const first = issue();
+    const old = recordQualityVerdict(repo,{workOrderId:first.id,revision:first.revision,baselineHash:first.baselineHash,
+      headSha:'first',changedFiles:['crucible.config.json'],summary:'Reviewed'}).humanRequest!;
+    const shared = {...old, id:old.id+'-shared',payloadJson:JSON.stringify({...JSON.parse(old.payloadJson),
+      affectedWorkOrders:[first.id,'sibling']})};
+    withStateDb(repo,db=>db.upsertProtocolMessage(shared));
+    const next = issue();
+    const current = recordQualityVerdict(repo,{workOrderId:next.id,revision:next.revision,baselineHash:next.baselineHash,
+      headSha:'second',changedFiles:['crucible.config.json'],summary:'Reviewed'}).humanRequest!;
+    withStateDb(repo,db=>{
+      expect(db.getProtocolMessage(old.id)?.status).toBe('SUPERSEDED');
+      expect(db.getProtocolMessage(shared.id)?.status).toBe('OPEN');
+      expect(db.getProtocolMessage(current.id)?.status).toBe('OPEN');
+    });
   });
 
   it('handles Scenario 5 (rebase/verify failure invalidates prior verdict) and Scenario 6 (Tier 3 governance gate)', () => {
@@ -1536,6 +1559,14 @@ describe('canonical protocol ledger (C1-C9)', () => {
     expect(() => issueOrReviseWorkOrder(repo, task)).toThrow(/project-tests/);
     expect(withStateDb(repo, db => db.getWorkOrder(task.id))).toBeFalsy();
     const corrected = { ...task, subscopeIds: ['detail', 'project-tests'] };
+    const explicit = { ...corrected, id: 'explicit-grid', targetFiles: ['src/display/detail/Grid.cs'] };
+    expect(() => issueOrReviseWorkOrder(repo, explicit)).toThrow(/explicit target list/);
+    expect(withStateDb(repo, db => db.getWorkOrder(explicit.id))).toBeFalsy();
+    const targetFiles = [...explicit.targetFiles, 'src/display/Tests/GridTests.cs'];
+    expect(issueOrReviseWorkOrder(repo, { ...explicit, targetFiles }).workOrder.physicalScopeGlobs.sort())
+      .toEqual([...targetFiles].sort());
+    expect(issueOrReviseWorkOrder(repo, { ...explicit, id: 'negative', acceptanceCriteria: ['単体テストを追加しません'] })
+      .workOrder.physicalScopeGlobs).toEqual(explicit.targetFiles);
     expect(issueOrReviseWorkOrder(repo, corrected).workOrder.physicalScopeGlobs.sort())
       .toEqual(['src/display/Tests/**', 'src/display/detail/**']);
     expect(() => issueOrReviseWorkOrder(repo, { ...corrected, config: { ...config, paths: { tests: 'other/tests' } } }))
@@ -1710,3 +1741,7 @@ it('requeues explicitly reissued siblings into a fresh batch after promotion', (
   });
   expect(claimNextOrchestratorDispatches(repo).claimed.map(c => c.item.slug)).toEqual(['first']);
 });
+
+describe('retired orders', retiredOrders);
+describe('integration history', integrationHistory);
+describe('retirement preview', retirementPreview);

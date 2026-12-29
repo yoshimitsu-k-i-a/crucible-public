@@ -387,16 +387,45 @@ export interface OverviewSnapshotData {
   pendingBlind: OverviewPendingBlindItem[];
 }
 
+type TaskLifecycle = 'active' | 'discarded' | 'merged';
+
+/** Keep archived Git checkouts separate from current work. A running session still owns its checkout. */
+export function readTaskLifecycles(root: string, slugs: readonly string[]): ReadonlyMap<string, TaskLifecycle> {
+  if (!slugs.length || !fs.existsSync(getStateDbPath(root))) return new Map();
+  try {
+    return withStateDb(root, db => {
+      const states = new Map<string, TaskLifecycle>();
+      const running = new Set(db.listOrchestratorSessions({ status: 'RUNNING' }).map(s => s.slug));
+      for (const slug of new Set(slugs)) {
+        if (!SAFE_SLUG_PATTERN.test(slug)) continue;
+        if (running.has(slug)) { states.set(slug, 'active'); continue; }
+        // Prefer the current queue row over history if a slug has been issued again.
+        const item = db.getOrchestratorItemBySlug(slug);
+        const order = db.getWorkOrder(slug);
+        if (order?.status === 'MERGED' || item?.stage === 'MERGED') states.set(slug, 'merged');
+        else if (order?.status === 'CANCELLED' || item?.stage === 'DISCARDED') states.set(slug, 'discarded');
+        else if (order || item) states.set(slug, 'active');
+      }
+      return states;
+    }, { readonly: true });
+  } catch {
+    // Legacy or unavailable state must not hide a potentially active checkout.
+    return new Map();
+  }
+}
+
 function buildOverviewState(
   repoRoot: string,
   options?: { excludeWorktrees?: string[]; readonly?: boolean },
 ): { data: OverviewSnapshotData; specsDir: string } {
   const root = normalizeWinPath(repoRoot), excluded = new Set(options?.excludeWorktrees ?? []);
-  const activeSlugs = listRegisteredWorktreeSlugs(root).filter((slug) => !excluded.has(slug));
+  const registeredSlugs = listRegisteredWorktreeSlugs(root).filter((slug) => !excluded.has(slug));
   let cfg: CrucibleConfig | undefined;
   try { cfg = loadConfig(root); } catch { /* fallback */ }
   const paths = resolveProjectPaths(root, cfg);
   const trials = readTrialsDirect(root, paths.trialsDir), trialBySlug = new Map(trials.map((t) => [t.slug, t])), allDiscards = readDiscardsDirect(root, paths.discardsDir);
+  const lifecycles = readTaskLifecycles(root, [...registeredSlugs, ...trials.filter(t => t.pendingEvaluators?.length).map(t => t.slug)]);
+  const activeSlugs = registeredSlugs.filter(slug => !lifecycles.has(slug) || lifecycles.get(slug) === 'active');
   const [rawSha = '', headCommitIso = '', rawDeco = ''] = gitOut(root, ['log', '-1', '--decorate=short', '--format=%h%x09%cI%x09%D']).split('\t');
   const shortSha = rawSha || 'unborn';
   const headRef = rawDeco.split(', ').find((tok) => tok.startsWith('HEAD -> '))?.slice('HEAD -> '.length);
@@ -547,7 +576,7 @@ function buildOverviewState(
     relPath: d.relPath,
   }));
   const pendingBlind: OverviewPendingBlindItem[] = trials
-    .filter((t) => t.pendingEvaluators.length > 0)
+    .filter((t) => lifecycles.get(t.slug) !== 'discarded' && t.pendingEvaluators.length > 0)
     .sort((a, b) => a.slug.localeCompare(b.slug))
     .slice(0, 5)
     .map((t) => ({ slug: t.slug, pendingEvaluators: t.pendingEvaluators }));

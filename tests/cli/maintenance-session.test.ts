@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, expect, it, vi } from 'vitest';
+import { createCachedGitRepoFactory } from '../helpers/git-repo-fixture.js';
 import { runCli } from '../../src/cli.js';
 import type { MaintenanceResponse, MaintenanceServices } from '../../src/governance/scope/maintenance-session.js';
 import type { MaintenanceAiInput } from '../../src/governance/scope/maintenance-ai.js';
@@ -17,33 +18,45 @@ const id = 'ms_' + 'a'.repeat(32), key = '2'.repeat(64), pid = process.pid;
 const file = 'crucible.config.json';
 const intent = { id, purpose: '検証対象パスを修正', paths: [file] };
 
-async function fixture(paths = intent.paths, padding = 0) {
-  const root = mkdtempSync(join(tmpdir(), 'maintenance-session-'));
-  roots.push(root);
-  const git = (...args: string[]) => execFileSync('git', args, {
-    cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
-  }).trim();
-  git('init', '-b', 'main');
-  git('config', 'user.name', 'Test');
-  git('config', 'user.email', 'test@example.invalid');
-  git('config', 'core.hooksPath', join(root, '.git', 'hooks'));
-  git('config', 'core.autocrlf', 'false');
-  writeFileSync(join(root, '.gitignore'), '.crucible-runtime/\nnode_modules/\nshared/\n');
-  mkdirSync(join(root, 'node_modules'));
-  mkdirSync(join(root, 'assets'));
-  writeFileSync(join(root, 'assets', 'data.txt'), 'stable');
-  writeFileSync(join(root, 'check.cjs'), [
-    "if (require('fs').readFileSync('shared/data.txt','utf8') !== 'stable') process.exit(2);",
-    "if (require('./crucible.config.json').verifyCommands[0].name === 'disabled') process.exit(1);",
-  ].join('\n'));
-  const source = JSON.stringify({
+function configSource(padding: number) {
+  return JSON.stringify({
     ...(padding ? { padding: 'x'.repeat(padding) } : {}),
     worktree: { junctions: [{ link: 'shared', target: 'assets' }] },
     verifyCommands: [{ name: 'test', command: 'node check.cjs', whenChanged: ['before/**'], tier: 'full' }],
   });
-  writeFileSync(join(root, file), source);
-  git('add', '.');
-  git('commit', '-m', 'base');
+}
+
+// Share only the committed seed. Each session owns its index, worktrees, SQLite files and hooks.
+const seed = createCachedGitRepoFactory({
+  prefix: 'maintenance-session-', userName: 'Test', userEmail: 'test@example.invalid',
+  populate(root) {
+    // Keep the seed commit independent of user-level hooks, just like the per-session clones.
+    execFileSync('git', ['config', 'core.hooksPath', join(root, '.git', 'hooks')], { cwd: root, windowsHide: true });
+    writeFileSync(join(root, '.gitignore'), '.crucible-runtime/\nnode_modules/\nshared/\n');
+    mkdirSync(join(root, 'node_modules'));
+    mkdirSync(join(root, 'assets'));
+    writeFileSync(join(root, 'assets', 'data.txt'), 'stable');
+    writeFileSync(join(root, 'check.cjs'), [
+      "if (require('fs').readFileSync('shared/data.txt','utf8') !== 'stable') process.exit(2);",
+      "if (require('./crucible.config.json').verifyCommands[0].name === 'disabled') process.exit(1);",
+    ].join('\n'));
+    writeFileSync(join(root, file), configSource(0));
+  },
+});
+afterAll(() => seed.dispose());
+
+async function fixture(paths = intent.paths, padding = 0) {
+  const root = await seed.cloneRepo({ linkNodeModules: false });
+  roots.push(root);
+  const git = (...args: string[]) => execFileSync('git', args, {
+    cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  git('config', 'core.hooksPath', join(root, '.git', 'hooks'));
+  const source = configSource(padding);
+  if (padding) {
+    writeFileSync(join(root, file), source);
+    git('commit', '-m', 'oversized fixture', '--', file);
+  }
   const base = git('rev-parse', 'HEAD');
   const services = {
     verify: undefined as MaintenanceServices['verify'] | undefined,
@@ -67,13 +80,13 @@ async function fixture(paths = intent.paths, padding = 0) {
   const start = await call('start', { ...intent, base, paths });
   if (!('directory' in start)) throw Error('missing directory');
   const directory = start.directory;
-  async function preview() {
-    const p = await call('preview');
+  function checkedPreview(p: MaintenanceResponse) {
     if (!('digest' in p) || !p.digest || !p.files) throw Error('missing preview');
     return { digest: p.digest, files: p.files, diff: p.diff };
   }
-  async function ready() {
-    const p = await preview();
+  const preview = async () => checkedPreview(await call('preview'));
+  async function ready(current?: MaintenanceResponse) {
+    const p = current ? checkedPreview(current) : await preview();
     const result = await call('check', p);
     if (!('session' in result) || !result.session?.candidate) throw Error('missing candidate');
     return { ...p, candidate: result.session.candidate, pid };
@@ -169,7 +182,7 @@ it('compares trigger selection against main, never grants approval from simulati
   expect(services.review).not.toHaveBeenCalled();
   await expect(call('claim', { digest: updated.digest, candidate: base, pid })).rejects.toThrow();
   services.verify = async () => 'pass';
-  const reviewed = await ready();
+  const reviewed = await ready(updated);
   expect(await call('edit-trigger', { digest: reviewed.digest, edit })).toMatchObject({
     digest: reviewed.digest, session: { status: 'READY', candidate: reviewed.candidate },
   });
@@ -190,10 +203,10 @@ it('isolates authority, runs the old checks even when unmatched, and recovers an
   expect(services.assist).not.toHaveBeenCalled();
   expect(JSON.stringify(await call('status'))).not.toContain(key);
   const initial = await preview();
-  await call('assist', { ...initial, message: '更新' });
+  const assisted = await call('assist', { ...initial, message: '更新' });
   await expect(call('assist', { ...initial, message: '古い画面' })).rejects.toThrow();
   expect(readFileSync(join(root, file), 'utf8')).toBe(source);
-  const p = await ready();
+  const p = await ready(assisted);
   expect(services.review.mock.calls[0]?.[0]).toMatchObject({ history: [], evidence: expect.stringContaining('test') });
   expect(git('rev-parse', 'HEAD')).toBe(base);
   await expect(call('claim', { ...p, candidate: base })).rejects.toThrow();
@@ -308,8 +321,9 @@ it('extends the existing checkout with renewed authority and revokes approval of
 it('checks the failing step separately on the original base without approving the candidate', async () => {
   const { call, directory, preview, source } = await fixture();
   writeFileSync(join(directory, file), source.replace('"test"', '"disabled"'));
-  const before = await preview();
-  await expect(call('check', { ...before, additionalApproval: (await call('preview')).additional!.token })).rejects.toThrow('検証失敗');
+  const { digest, files, diff, additional } = await call('preview');
+  const before = { digest, files, diff };
+  await expect(call('check', { ...before, additionalApproval: additional!.token })).rejects.toThrow('検証失敗');
   await expect(call('compare', { ...before, step: 'other' })).rejects.toThrow();
   const result = await call('compare', { ...before, step: 'test' });
   expect(result.session?.log.at(-1)).toContain('開始時の main で合格');
@@ -332,7 +346,7 @@ it('retries a rejected batch once from the unchanged checkout and binds failures
   const updated = source.replace('before/**', 'after/**');
   expect(readFileSync(join(directory, file), 'utf8')).toBe(updated);
   services.assist.mockClear().mockResolvedValue({ summary: '再試行', edits: batch.edits.slice(1) });
-  const again = { ...await preview(), message: '再度' };
+  const again = { digest: result.digest, message: '再度' };
   await expect(call('assist', again)).rejects.toThrow('見つかりません');
   expect(services.assist).toHaveBeenCalledTimes(2);
   expect((await call('status')).session?.failedDigest).toBe(again.digest);
@@ -341,10 +355,9 @@ it('retries a rejected batch once from the unchanged checkout and binds failures
 
 it('plans authenticated drafts without changing READY, recording drafts or invoking services', async () => {
   const { call, services, preview, directory, ready } = await fixture([file, 'large.txt']);
-  await call('assist', { ...await preview(), message: '変更' });
-  await ready();
+  const assisted = await call('assist', { ...await preview(), message: '変更' });
+  const { digest } = await ready(assisted);
   const before = (await call('status')).session!;
-  const { digest } = await preview();
   const data = { digest, message: '下書き', selection: [['edit', ''], null] };
   services.assist.mockClear();
   services.review.mockClear();
@@ -383,11 +396,11 @@ it('limits each batch and retry to the selected ranges without shrinking the rev
   }
   services.assist.mockResolvedValueOnce({ summary: 'miss', edits: [{ ...edit, find: 'missing' }] })
     .mockResolvedValueOnce({ summary: 'ok', edits: [edit] });
-  await call('assist-selected', request);
+  const assisted = await call('assist-selected', request);
   expect(services.assist.mock.calls.at(-1)![0].selection).toEqual(services.assist.mock.calls.at(-2)![0].selection);
   expect(readFileSync(join(directory, tests), 'utf8')).toBe('test candidate\n');
   expect(readFileSync(join(directory, script), 'utf8')).toContain('return !!flag;');
-  await ready();
+  await ready(assisted);
   const review = services.review.mock.calls[0]![0];
   expect(review.selection).toBeUndefined();
   expect(review.diff).toContain('test candidate');
@@ -396,8 +409,8 @@ it('limits each batch and retry to the selected ranges without shrinking the rev
 
 it('rebinds the purpose without changing the diff or reusing a reviewed candidate', async () => {
   const { call, preview, ready, services } = await fixture();
-  await call('assist', { ...await preview(), message: '変更' });
-  const prior = await ready();
+  const assisted = await call('assist', { ...await preview(), message: '変更' });
+  const prior = await ready(assisted);
   const purpose = '検証漏れのみ修正';
   const data = { digest: prior.digest, purpose };
   await expect(call('repurpose', data, 'a'.repeat(64))).rejects.toThrow();
@@ -407,7 +420,7 @@ it('rebinds the purpose without changing the diff or reusing a reviewed candidat
   expect(updated.session?.candidate).toBeUndefined();
   expect(updated.session?.log.at(-1)).toContain(purpose);
   await expect(call('claim', prior)).rejects.toThrow();
-  await ready();
+  await ready(updated);
   expect(services.review.mock.calls.at(-1)?.[0].purpose).toBe(purpose);
 });
 

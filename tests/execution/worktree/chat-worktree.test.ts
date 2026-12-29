@@ -317,6 +317,12 @@ describe('1-session-1-worktree lifecycle (src/execution/worktree/chat-worktree.t
         detailSummary: 'running',
       });
       db.upsertProtocolMessage({
+        id: 'pm-shared', kind: 'product_quality_alert', workOrderId: 'child-task-1',
+        revision: 1, baselineHash: 'h1', headSha: null, status: 'OPEN',
+        payloadJson: JSON.stringify({affectedWorkOrders:['child-task-1','outside-task']}),
+        createdAt: '2026-12-23T01:00:00.000Z', updatedAt: '2026-12-23T01:00:00.000Z',
+      });
+      db.upsertProtocolMessage({
         id: 'pm-child-open',
         kind: 'product_quality_alert',
         workOrderId: 'child-task-1',
@@ -341,7 +347,8 @@ describe('1-session-1-worktree lifecycle (src/execution/worktree/chat-worktree.t
       expect(spans[0]?.status).toBe('HALTED');
       expect(spans[0]?.endedAt).toBeTruthy();
       const msgs = db.listProtocolMessages({ workOrderId: 'child-task-1' });
-      expect(msgs[0]?.status).toBe('cancelled');
+      expect(msgs.find(m => m.id === 'pm-child-open')?.status).toBe('cancelled');
+      expect(db.getProtocolMessage('pm-shared')?.status).toBe('OPEN');
     }, { readonly: true });
   });
 });

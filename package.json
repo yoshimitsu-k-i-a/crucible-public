@@ -1,6 +1,6 @@
 {
   "name": "crucible",
-  "version": "0.3.76",
+  "version": "0.3.78",
   "private": true,
   "type": "module",
   "description": "Isolated Worktree Execution + Independent Quality Review System",

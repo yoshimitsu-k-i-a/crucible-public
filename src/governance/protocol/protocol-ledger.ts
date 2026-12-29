@@ -1,3 +1,5 @@
+import { messageScope, retiredOnly, settleRetiredInTx } from './retirement.js';
+import { scopeGlobsConflict } from '../../orchestration/queue/orchestrator.js';
 import { relayViaPdm, hasPdmReceipt } from './pdm-relay.js';
 import { saveProgress } from '../../orchestration/triage/progress.js';
 import type { ProgressEvent } from '../../orchestration/triage/drift.js';
@@ -43,6 +45,7 @@ import {
 import { chatTargetFiles, restrictToFiles } from '../scope/explicit-files.js';
 import { ownershipPreflight } from '../scope/ownership-preflight.js';
 import { hasOrderContent } from './work-order-requirements.js';
+import { requiresUnitTestChanges } from '../scope/unit-test-intent.js';
 import { countTrackedScopeFiles } from '../scope/scope-inspection.js';
 import {
   listSessionAttachmentsForOrchestrator,
@@ -544,6 +547,24 @@ function syncOrchestratorItemForWorkOrderInTx(
   }
 }
 
+/** Only prompts issued for an obsolete reviewed candidate can be closed automatically. */
+export function settleObsoleteGovernanceRequestsInTx(db: StateDbHandle, id: string, now: string): void {
+  const reviews = db.listProtocolMessages({ kind: 'review_result', workOrderId: id });
+  // OPEN queries hide earlier revisions. Inspect the full history to settle them.
+  for (const request of db.listProtocolMessages({ kind: 'human_decision_request', workOrderId: id })) {
+    if (request.status !== 'OPEN') continue;
+    const scope = messageScope(request);
+    if (!request.headSha || !scope || scope.batch || scope.domains.length || scope.ids.length !== 1 ||
+        JSON.parse(request.payloadJson).reason !== 'governance_path_change') continue;
+    const matching = reviews.filter(m => m.revision === request.revision && m.baselineHash === request.baselineHash &&
+      m.headSha === request.headSha);
+    if (!matching.length || matching.some(m => m.status !== 'SUPERSEDED') ||
+        !matching.some(m => parseJsonPayload<{touchesGovernance?: boolean}>(m.payloadJson, {}).touchesGovernance === true)) continue;
+    db.upsertProtocolMessage({ ...request, status: 'SUPERSEDED', updatedAt: now });
+    db.appendTaskEvent({ slug: id, eventType: 'obsolete_governance_request', detail: request.id, timestamp: now });
+  }
+}
+
 function supersedeMessagesInTx(
   db: StateDbHandle,
   workOrderId: string,
@@ -562,6 +583,7 @@ function supersedeMessagesInTx(
       count += 1;
     }
   }
+  if (count && kinds.includes('review_result')) settleObsoleteGovernanceRequestsInTx(db, workOrderId, now);
   return count;
 }
 
@@ -836,12 +858,12 @@ function resolveWorkOrderScope(
     domainIds.every(d => existing.domainIds.includes(d)) ? existing : null;
   const dependsOn = uniqueSorted((input.dependsOn ?? prior?.dependsOn ?? []).map(d => assertSafeSlug(d, 'dependsOn')));
   const subscopeIds = uniqueSorted(input.subscopeIds ?? []);
+  const needsTests = !!input.coordinatorScope && requiresUnitTestChanges(input.acceptanceCriteria);
   const resolvedScope = resolvePhysicalScopeForDomains({
     repoRoot: root,
     domainIds,
     ...(subscopeIds.length ? { subscopeIds } : prior ? { preserveGlobs: prior.fileScopeGrants ?? prior.physicalScopeGlobs } : {}),
-    needsUnitTestChanges: !!input.coordinatorScope && !input.targetFiles && !prior?.fileScopeGrants &&
-      input.acceptanceCriteria.some(c => /単体テスト(?:を|の)?(?:追加|作成|変更|更新)(?!しない|せず|不要|禁止)|(?:^|[.。]\s*)(?:add|write|update|modify)\s+(?:\w+\s+){0,3}unit tests?\b/i.test(c.trim())),
+    needsUnitTestChanges: needsTests,
     ...(input.coordinatorScope ? { fullDomainReason: input.coordinatorScope.fullDomainReason } : {}),
     ...(config?.rules ? { config: config.rules } : {}),
     ...(config?.subsystems ? { subsystems: config.subsystems } : {}),
@@ -861,6 +883,12 @@ function resolveWorkOrderScope(
   const grants = resolvedScope.allowedGlobs;
   const files = input.targetFiles ?? requested ?? previous;
   const physicalScopeGlobs = files === undefined ? grants : restrictToFiles(root, files, grants);
+  // A test grant alone cannot make an omitted explicit test path writable.
+  const tests = config?.paths?.tests?.replaceAll('\\', '/').replace(/\/+$/, '');
+  if (needsTests && files && tests && grants.includes(tests + '/**') &&
+      !physicalScopeGlobs.some(file => file.startsWith(tests + '/'))) {
+    throw new Error('Unit test changes require a test file in the explicit target list. Request a corrected list including a test file. Do not widen the existing grant.');
+  }
   for (const limit of [previous, requested]) {
     if (!limit || limit === files) continue;
     const allowed = new Set(limit === previous ? previous : restrictToFiles(root, limit, grants));
@@ -886,7 +914,7 @@ export function issueOrReviseWorkOrder(
 }
 
 // Match the explicit scope of an implementation hold. Domain overlap alone
-// is a verdict/merge gate, not a request to suspend every sibling worker.
+// does not by itself make a sibling part of a hold.
 function directProductHoldInTx(db: StateDbHandle, id: string): string | null {
   const hold = db.listProtocolMessages({ kind: 'product_quality_alert', status: 'OPEN' }).find((a) => {
     if (a.workOrderId === id) return true;
@@ -926,6 +954,7 @@ function issueInTx(
 
   const existing = db.getWorkOrder(id);
   const queued = db.getOrchestratorItemBySlug(id);
+  if (existing?.status === 'CANCELLED') settleRetiredInTx(db, id, now);
   if (queued?.stage === 'MERGED' || existing?.status === 'MERGED') {
     throw new Error('Already merged. Issue a new WorkOrder ID for follow-up work: ' + id);
   }
@@ -1043,6 +1072,9 @@ function cancelInTx(db: StateDbHandle, id: string, reason: string, now: string):
 
   const existing = db.getWorkOrder(id);
   if (!existing) throw new Error(`WorkOrder not found: "${id}".`);
+  if (existing.status === 'MERGED' || db.getOrchestratorItemBySlug(id)?.stage === 'MERGED') {
+    throw Error('Cannot cancel an already merged work order: ' + id);
+  }
   const next: WorkOrderRecord = { ...existing, status: 'CANCELLED', updatedAt: now };
   db.upsertWorkOrder(next);
   supersedeMessagesInTx(db, id, ['review_submission', 'review_result', 'evaluation_baseline'], existing.revision + 1, null, now);
@@ -1074,6 +1106,7 @@ function cancelInTx(db: StateDbHandle, id: string, reason: string, now: string):
   }
   db.deleteTaskStatus(id, { eventType: 'status_delete', detail: safeReason, timestamp: now });
   db.deleteCache(`task_worker:${id}`);
+  settleRetiredInTx(db, id, now);
   db.appendTaskEvent({ slug: id, eventType: 'work_order_cancelled', detail: safeReason, timestamp: now });
   return next;
 }
@@ -1306,6 +1339,10 @@ export function requestHumanDecision(
         db.upsertOrchestratorItem({ ...item, stage: 'AWAITING_MERGE_APPROVAL', blockedReason: safeSummary, updatedAt: now });
       }
     }
+    if (retiredOnly(db, delivered)) {
+      settleRetiredInTx(db, delivered.workOrderId, now);
+      return { ...delivered, status: 'SUPERSEDED' };
+    }
     return delivered;
   }));
 }
@@ -1410,7 +1447,8 @@ export function recordHumanDecisionInTx(db: StateDbHandle, input: RecordHumanDec
           });
         }
       } else if (!input.approved && wo.status === 'AWAITING_HUMAN_APPROVAL') {
-        const hasOpenHold = findOpenBlockingAlertsInTx(db, wo).length > 0
+        // Indirect conflicts gate approval dynamically. Only an owned hold can persist a pause.
+        const hasOpenHold = directProductHoldInTx(db, woId) !== null
           || db.listProtocolMessages({ kind: 'scope_escalation', workOrderId: woId, status: 'OPEN' }).length > 0;
         db.upsertWorkOrder({ ...wo, status: hasOpenHold ? 'PAUSED' : 'ACTIVE', updatedAt: now });
         const item = db.getOrchestratorItemBySlug(woId);
@@ -1698,6 +1736,10 @@ function alertInTx(db: StateDbHandle, input: RecordProductQualityAlertInput, cou
       updatedAt: now,
     };
     db.upsertProtocolMessage(alert);
+    if (retiredOnly(db, alert)) {
+      settleRetiredInTx(db, primaryId, now);
+      return { ...alert, status: 'SUPERSEDED' };
+    }
     for (const woId of affected) {
       const wo = db.getWorkOrder(woId);
       if (!wo || wo.status === 'MERGED' || wo.status === 'CANCELLED') continue;
@@ -2364,12 +2406,36 @@ export function getOpenAlertsAndEscalationsForWorkOrder(
 
 export function findOpenBlockingAlertsInTx(db: StateDbHandle, wo: WorkOrderRecord): ProtocolMessageRecord[] {
   const openAlerts = db.listProtocolMessages({ kind: 'product_quality_alert', status: 'OPEN' });
-  return openAlerts.filter((a) => {
-    const p = parseJsonPayload<{ affectedWorkOrders?: string[]; affectedDomains?: string[] }>(a.payloadJson, {});
-    if (a.workOrderId === wo.id) return true;
-    if (p.affectedWorkOrders?.includes(wo.id)) return true;
-    if (p.affectedDomains?.some((d) => wo.domainIds.includes(d))) return true;
-    return false;
+  if (!openAlerts.length) return [];
+  const dependencies = new Set<string>();
+  const pending = [...wo.dependsOn];
+  while (pending.length) {
+    const id = pending.pop()!;
+    if (dependencies.has(id)) continue;
+    dependencies.add(id);
+    pending.push(...(db.getWorkOrder(id)?.dependsOn ?? []));
+  }
+  return openAlerts.filter(a => {
+    if (retiredOnly(db, a)) return false;
+    const scope = messageScope(a);
+    if (!scope) {
+      // Legacy domain-only records have no reliable file boundary.
+      const p = parseJsonPayload<{ affectedDomains?: unknown; affectedWorkOrders?: unknown }>(a.payloadJson, {});
+      return a.workOrderId === wo.id || (Array.isArray(p?.affectedWorkOrders) && p.affectedWorkOrders.includes(wo.id))
+        || !Array.isArray(p?.affectedDomains) || p.affectedDomains.some(d => wo.domainIds.includes(d));
+    }
+    if (scope.ids.includes(wo.id)) return true;
+    const sharedDomain = scope.domains.some(d => wo.domainIds.includes(d));
+    const owners = scope.ids.map(id => db.getWorkOrder(id));
+    if (sharedDomain && (scope.batch || scope.domains.some(d =>
+      wo.domainIds.includes(d) && !owners.some(owner => owner?.domainIds.includes(d))))) return true;
+    return owners.some((owner, i) => {
+      if (dependencies.has(scope.ids[i]!)) return true;
+      if (!owner) return sharedDomain;
+      if (owner.dependsOn.includes(wo.id) || hasSharedContract(wo.publicContracts, owner.publicContracts)) return true;
+      if (!owner.physicalScopeGlobs.length || !wo.physicalScopeGlobs.length) return sharedDomain;
+      return scopeGlobsConflict(owner.physicalScopeGlobs, wo.physicalScopeGlobs, []).conflicts;
+    });
   });
 }
 
@@ -2757,123 +2823,132 @@ export function evaluateIntegrationEligibility(
     allowDisjointRebase?: boolean;
   },
 ): IntegrationEligibilityResult {
+  return withStateDb(normalizeWinPath(repoRoot), db => evaluateIntegrationEligibilityInTx(db, repoRoot, params));
+}
+
+export function evaluateIntegrationEligibilityInTx(
+  db: StateDbHandle, repoRoot: string, params: Parameters<typeof evaluateIntegrationEligibility>[1],
+  acceptedMainlineSha?: string,
+): IntegrationEligibilityResult {
   const root = normalizeWinPath(repoRoot);
   const id = assertSafeSlug(params.workOrderId, 'workOrderId');
   const projectPaths = resolveProjectPaths(root);
   const touchesGovernance = (params.changedFiles ?? []).some((f) => isTier3ProtectedPath(f, projectPaths));
   const minBlockingSeverity = params.minBlockingSeverity ?? 4;
 
-  return withStateDb(root, (db) => {
-    const wo = db.getWorkOrder(id);
-    if (!wo) return { eligible: false, status: 'BLOCKED', reasons: [`WorkOrder "${id}" not found.`] };
-    const reasons: string[] = [];
+  const wo = db.getWorkOrder(id);
+  if (!wo) return { eligible: false, status: 'BLOCKED', reasons: [`WorkOrder "${id}" not found.`] };
+  const reasons: string[] = [];
 
-    // 0. Chat ownership & target branch isolation
-    const ownerSession = wo.sessionId?.trim() || null;
-    const ownerChatSlug = ownerSession ? deriveChatWorktreeSlugLocal(ownerSession) : null;
-    if (ownerSession && ownerChatSlug) {
-      if (params.expectedOwnerChatId !== undefined && params.expectedOwnerChatId !== null && params.expectedOwnerChatId.trim() !== ownerSession) {
-        reasons.push(`WorkOrder "${id}" belongs to chat session "${ownerSession}" (caller="${params.expectedOwnerChatId}").`);
-      }
-      if (params.targetBranch && !params.targetBranch.startsWith(`crucible/${ownerChatSlug}`) && !params.targetBranch.startsWith('crucible/stage-')) {
-        reasons.push(`Chat-scoped WorkOrder "${id}" cannot auto-integrate into "${params.targetBranch}" (expected "crucible/${ownerChatSlug}").`);
-      }
+  // 0. Chat ownership & target branch isolation
+  const ownerSession = wo.sessionId?.trim() || null;
+  const ownerChatSlug = ownerSession ? deriveChatWorktreeSlugLocal(ownerSession) : null;
+  if (ownerSession && ownerChatSlug) {
+    if (params.expectedOwnerChatId !== undefined && params.expectedOwnerChatId !== null && params.expectedOwnerChatId.trim() !== ownerSession) {
+      reasons.push(`WorkOrder "${id}" belongs to chat session "${ownerSession}" (caller="${params.expectedOwnerChatId}").`);
     }
-
-    // 1. WorkOrder lifecycle status
-    if (wo.status !== 'APPROVED' && wo.status !== 'AWAITING_HUMAN_APPROVAL') {
-      reasons.push(`WorkOrder status is "${wo.status}" (must be APPROVED).`);
+    if (params.targetBranch && !params.targetBranch.startsWith(`crucible/${ownerChatSlug}`) && !params.targetBranch.startsWith('crucible/stage-')) {
+      reasons.push(`Chat-scoped WorkOrder "${id}" cannot auto-integrate into "${params.targetBranch}" (expected "crucible/${ownerChatSlug}").`);
     }
+  }
 
-    // 2. Latest APPROVED QualityVerdict pinned to (revision, baselineHash, headSha)
-    const latestVerdict = db.listProtocolMessages({ kind: 'review_result', workOrderId: id, status: 'APPROVED' })[0];
-    if (!latestVerdict) {
-      reasons.push('No APPROVED QualityVerdict found.');
-    } else {
-      if (latestVerdict.revision !== wo.revision) {
-        reasons.push(`QualityVerdict revision v${latestVerdict.revision} does not match current v${wo.revision}.`);
-      }
-      if (latestVerdict.baselineHash !== wo.baselineHash) {
-        reasons.push('QualityVerdict baselineHash is stale.');
-      }
-      if (!params.allowDisjointRebase && latestVerdict.headSha && latestVerdict.headSha !== params.candidateSha) {
-        reasons.push(`QualityVerdict headSha (${latestVerdict.headSha.slice(0, 7)}) does not match candidateSha (${params.candidateSha.slice(0, 7)}).`);
-      }
+  // 1. WorkOrder lifecycle status
+  // A recorded, independently proven historical landing may have lost its terminal transition.
+  // This exception is never supplied by live integration callers. All other gates still apply.
+  const historical = acceptedMainlineSha && wo.status === 'ACTIVE' &&
+    db.getTrialRecord(id)?.trial.mergedCommitSha === acceptedMainlineSha;
+  if (!historical && wo.status !== 'APPROVED' && wo.status !== 'AWAITING_HUMAN_APPROVAL') {
+    reasons.push(`WorkOrder status is "${wo.status}" (must be APPROVED).`);
+  }
+
+  // 2. Latest APPROVED QualityVerdict pinned to (revision, baselineHash, headSha)
+  const latestVerdict = db.listProtocolMessages({ kind: 'review_result', workOrderId: id, status: 'APPROVED' })[0];
+  if (!latestVerdict) {
+    reasons.push('No APPROVED QualityVerdict found.');
+  } else {
+    if (latestVerdict.revision !== wo.revision) {
+      reasons.push(`QualityVerdict revision v${latestVerdict.revision} does not match current v${wo.revision}.`);
     }
-
-    // 2b. Unresolved blocking findings check against trial / code_review_feedback (unless fully waived)
-    const verdictPayload = latestVerdict
-      ? parseJsonPayload<{ touchesGovernance?: boolean; waivedFindingIds?: string[] }>(latestVerdict.payloadJson, {})
-      : {};
-    const waivedIds = new Set((verdictPayload.waivedFindingIds ?? []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0));
-    const pinSha = latestVerdict?.headSha || params.candidateSha;
-    if (latestVerdict && pinSha) {
-      const blockingFindings = collectCandidateBlockingFindingsInTx(db, id, wo.revision, pinSha, minBlockingSeverity);
-      const trialRow = db.getTrialRecord(id);
-      const hasFreshPassingTrial = Boolean(
-        trialRow
-        && trialRow.trial.candidateCommitSha === pinSha
-        && trialRow.trial.canMerge
-        && !trialRow.trial.quickOnly
-        && trialRow.trial.overallRecommendation === 'APPROVE',
-      );
-      if (blockingFindings.length > 0 && !hasFreshPassingTrial) {
-        const remaining = blockingFindings.filter((f) => !waivedIds.has(f.id));
-        if (remaining.length > 0) {
-          reasons.push(`Unresolved blocking finding(s) remain on ${pinSha.slice(0, 7)}: ${remaining.map((f) => `${f.id} (L${f.severity})`).join(', ')}.`);
-        }
-      }
+    if (latestVerdict.baselineHash !== wo.baselineHash) {
+      reasons.push('QualityVerdict baselineHash is stale.');
     }
-
-    // 3. No open ProductQualityAlert affecting this WorkOrder or its domains
-    const openAlerts = findOpenBlockingAlertsInTx(db, wo);
-    if (openAlerts.length > 0) {
-      reasons.push(`Open ProductQualityAlert(s): ${openAlerts.map((a) => a.id).join(', ')}.`);
+    if (!params.allowDisjointRebase && latestVerdict.headSha && latestVerdict.headSha !== params.candidateSha) {
+      reasons.push(`QualityVerdict headSha (${latestVerdict.headSha.slice(0, 7)}) does not match candidateSha (${params.candidateSha.slice(0, 7)}).`);
     }
+  }
 
-    // 4. All dependencies MERGED (or STAGED within the same integration batch)
-    const targetItem = db.getOrchestratorItemBySlug(id);
-    for (const depId of wo.dependsOn) {
-      const dep = db.getWorkOrder(depId);
-      const depItem = db.getOrchestratorItemBySlug(depId);
-      const sameBatchStaged = Boolean(
-        targetItem?.integrationBatchId
-        && depItem?.integrationBatchId
-        && targetItem.integrationBatchId === depItem.integrationBatchId
-        && depItem.stage === 'STAGED',
-      );
-      if (!sameBatchStaged && (!dep || dep.status !== 'MERGED')) {
-        reasons.push(`Dependency "${depId}" is not MERGED (status=${dep?.status ?? 'MISSING'}).`);
+  // 2b. Unresolved blocking findings check against trial / code_review_feedback (unless fully waived)
+  const verdictPayload = latestVerdict
+    ? parseJsonPayload<{ touchesGovernance?: boolean; waivedFindingIds?: string[] }>(latestVerdict.payloadJson, {})
+    : {};
+  const waivedIds = new Set((verdictPayload.waivedFindingIds ?? []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0));
+  const pinSha = latestVerdict?.headSha || params.candidateSha;
+  if (latestVerdict && pinSha) {
+    const blockingFindings = collectCandidateBlockingFindingsInTx(db, id, wo.revision, pinSha, minBlockingSeverity);
+    const trialRow = db.getTrialRecord(id);
+    const hasFreshPassingTrial = Boolean(
+      trialRow
+      && trialRow.trial.candidateCommitSha === pinSha
+      && trialRow.trial.canMerge
+      && !trialRow.trial.quickOnly
+      && trialRow.trial.overallRecommendation === 'APPROVE',
+    );
+    if (blockingFindings.length > 0 && !hasFreshPassingTrial) {
+      const remaining = blockingFindings.filter((f) => !waivedIds.has(f.id));
+      if (remaining.length > 0) {
+        reasons.push(`Unresolved blocking finding(s) remain on ${pinSha.slice(0, 7)}: ${remaining.map((f) => `${f.id} (L${f.severity})`).join(', ')}.`);
       }
     }
+  }
 
-    if (reasons.length > 0) {
-      return { eligible: false, status: 'BLOCKED', reasons, workOrder: wo, ...(latestVerdict ? { verdict: latestVerdict } : {}) };
+  // 3. No open ProductQualityAlert affecting this WorkOrder or its domains
+  const openAlerts = findOpenBlockingAlertsInTx(db, wo);
+  if (openAlerts.length > 0) {
+    reasons.push(`Open ProductQualityAlert(s): ${openAlerts.map((a) => a.id).join(', ')}.`);
+  }
+
+  // 4. All dependencies MERGED (or STAGED within the same integration batch)
+  const targetItem = db.getOrchestratorItemBySlug(id);
+  for (const depId of wo.dependsOn) {
+    const dep = db.getWorkOrder(depId);
+    const depItem = db.getOrchestratorItemBySlug(depId);
+    const sameBatchStaged = Boolean(
+      targetItem?.integrationBatchId
+      && depItem?.integrationBatchId
+      && targetItem.integrationBatchId === depItem.integrationBatchId
+      && depItem.stage === 'STAGED',
+    );
+    if (!sameBatchStaged && (!dep || dep.status !== 'MERGED')) {
+      reasons.push(`Dependency "${depId}" is not MERGED (status=${dep?.status ?? 'MISSING'}).`);
     }
+  }
 
-    // 5. Tier 3 governance approval check
-    if (touchesGovernance || verdictPayload.touchesGovernance || wo.status === 'AWAITING_HUMAN_APPROVAL') {
-      const approvedHuman = db.listProtocolMessages({ kind: 'human_decision', workOrderId: id, status: 'APPROVED' })
-        .some((d) => d.revision === wo.revision && (!d.headSha || d.headSha === params.candidateSha));
-      if (!approvedHuman) {
-        return {
-          eligible: false,
-          status: 'AWAITING_HUMAN_APPROVAL',
-          reasons: ['Governance-protected change requires explicit Tier 3 human approval before merge.'],
-          workOrder: wo,
-          ...(latestVerdict ? { verdict: latestVerdict } : {}),
-        };
-      }
+  if (reasons.length > 0) {
+    return { eligible: false, status: 'BLOCKED', reasons, workOrder: wo, ...(latestVerdict ? { verdict: latestVerdict } : {}) };
+  }
+
+  // 5. Tier 3 governance approval check
+  if (touchesGovernance || verdictPayload.touchesGovernance || wo.status === 'AWAITING_HUMAN_APPROVAL') {
+    const approvedHuman = db.listProtocolMessages({ kind: 'human_decision', workOrderId: id, status: 'APPROVED' })
+      .some((d) => d.revision === wo.revision && (!d.headSha || d.headSha === params.candidateSha));
+    if (!approvedHuman) {
+      return {
+        eligible: false,
+        status: 'AWAITING_HUMAN_APPROVAL',
+        reasons: ['Governance-protected change requires explicit Tier 3 human approval before merge.'],
+        workOrder: wo,
+        ...(latestVerdict ? { verdict: latestVerdict } : {}),
+      };
     }
+  }
 
-    return {
-      eligible: true,
-      status: 'READY',
-      reasons: [],
-      workOrder: wo,
-      ...(latestVerdict ? { verdict: latestVerdict } : {}),
-    };
-  });
+  return {
+    eligible: true,
+    status: 'READY',
+    reasons: [],
+    workOrder: wo,
+    ...(latestVerdict ? { verdict: latestVerdict } : {}),
+  };
 }
 
 export type IntegrationOutcomeKind = 'MERGED' | 'AWAITING_HUMAN_APPROVAL' | 'REBASE_OR_VERIFY_FAILED' | 'ESCALATED_FAILED';
@@ -2891,44 +2966,46 @@ export function recordIntegrationOutcome(
   repoRoot: string,
   input: RecordIntegrationOutcomeInput,
 ): ProtocolMessageRecord {
-  const root = normalizeWinPath(repoRoot);
+  return withStateDb(normalizeWinPath(repoRoot), db => db.runInTransaction(() => recordIntegrationOutcomeInTx(db, input)));
+}
+
+export function recordIntegrationOutcomeInTx(db: StateDbHandle, input: RecordIntegrationOutcomeInput): ProtocolMessageRecord {
   const id = assertSafeSlug(input.workOrderId, 'workOrderId');
   const now = input.now ?? new Date().toISOString();
   const safeSummary = sanitizeTextForOrchestrator(input.summary);
 
-  return withStateDb(root, (db) => db.runInTransaction(() => {
-    const wo = db.getWorkOrder(id);
-    if (!wo) throw new Error(`WorkOrder not found: "${id}".`);
-    const msg: ProtocolMessageRecord = {
-      id: makeProtoId('int'),
-      kind: 'integration_outcome',
-      workOrderId: id,
-      revision: wo.revision,
-      baselineHash: wo.baselineHash,
-      headSha: input.mergedCommitSha ?? null,
-      status: input.outcome,
-      payloadJson: JSON.stringify({
-        outcome: input.outcome,
-        summary: safeSummary,
-        ...(input.mergedCommitSha ? { mergedCommitSha: input.mergedCommitSha } : {}),
-      }),
-      createdAt: now,
-      updatedAt: now,
-    };
-    db.upsertProtocolMessage(msg);
-    if (input.outcome === 'MERGED') {
-      db.upsertWorkOrder({ ...wo, status: 'MERGED', updatedAt: now });
-    } else if (input.outcome === 'AWAITING_HUMAN_APPROVAL') {
-      db.upsertWorkOrder({ ...wo, status: 'AWAITING_HUMAN_APPROVAL', updatedAt: now });
-    } else if (input.outcome === 'REBASE_OR_VERIFY_FAILED') {
-      // Force re-verification / re-approval on the new post-rebase commit.
-      db.upsertWorkOrder({ ...wo, status: 'ACTIVE', updatedAt: now });
-      supersedeMessagesInTx(db, id, ['review_result'], -1, null, now);
-    } else if (input.outcome === 'ESCALATED_FAILED') {
-      db.upsertWorkOrder({ ...wo, status: 'PAUSED', updatedAt: now });
-    }
-    return msg;
-  }));
+  const wo = db.getWorkOrder(id);
+  if (!wo) throw new Error(`WorkOrder not found: "${id}".`);
+  const msg: ProtocolMessageRecord = {
+    id: makeProtoId('int'),
+    kind: 'integration_outcome',
+    workOrderId: id,
+    revision: wo.revision,
+    baselineHash: wo.baselineHash,
+    headSha: input.mergedCommitSha ?? null,
+    status: input.outcome,
+    payloadJson: JSON.stringify({
+      outcome: input.outcome,
+      summary: safeSummary,
+      ...(input.mergedCommitSha ? { mergedCommitSha: input.mergedCommitSha } : {}),
+    }),
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.upsertProtocolMessage(msg);
+  if (input.outcome === 'MERGED') {
+    settleObsoleteGovernanceRequestsInTx(db, id, now);
+    db.upsertWorkOrder({ ...wo, status: 'MERGED', updatedAt: now });
+  } else if (input.outcome === 'AWAITING_HUMAN_APPROVAL') {
+    db.upsertWorkOrder({ ...wo, status: 'AWAITING_HUMAN_APPROVAL', updatedAt: now });
+  } else if (input.outcome === 'REBASE_OR_VERIFY_FAILED') {
+    // Force re-verification / re-approval on the new post-rebase commit.
+    db.upsertWorkOrder({ ...wo, status: 'ACTIVE', updatedAt: now });
+    supersedeMessagesInTx(db, id, ['review_result'], -1, null, now);
+  } else if (input.outcome === 'ESCALATED_FAILED') {
+    db.upsertWorkOrder({ ...wo, status: 'PAUSED', updatedAt: now });
+  }
+  return msg;
 }
 
 export interface OrchestratorLogicalWorkOrderView {

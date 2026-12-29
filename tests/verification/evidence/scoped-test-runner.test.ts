@@ -267,6 +267,53 @@ describe('scoped test runner & duration profiler', () => {
     }
   });
 
+  it('scopes a registered fixture to live readers and keeps all affected tests on mixed changes', () => {
+    const fixture = 'tests/execution/workers/fixtures/meshy.json';
+    const owner = 'tests/execution/workers/project-worker.test.ts';
+    const repoRoot = createSyntheticRepo();
+    const select = (...changedFiles: string[]) => resolveTestSelection({ repoRoot, changedFiles, env: {} });
+    writeRepoFiles(repoRoot, {
+      [fixture]: '{}',
+      [owner]: `fs.readFileSync('${fixture}');`,
+      'tests/extra.test.ts': "import json from './execution/workers/fixtures/meshy.json';",
+      'tests/execution/workers/fixtures/unknown.json': '{}',
+    });
+    const scoped = select(fixture, 'src/a.ts');
+    expect(scoped.selectedTests).toEqual(['tests/a.test.ts', 'tests/b.test.ts', owner, 'tests/extra.test.ts']);
+    expect(scoped).toMatchObject({ mode: 'scoped', impacts: [
+      { file: 'src/a.ts', reason: 'dependency', testCount: 2 },
+      { file: fixture, reason: 'fixture', testCount: 2 },
+    ] });
+    expect(select(fixture, 'src/types.ts').mode).toBe('full');
+    expect(select(fixture, 'tests/execution/workers/fixtures/unknown.json').mode).toBe('full');
+    writeRepoFiles(repoRoot, { [owner]: 'export const retired = true;' });
+    expect(select(fixture)).toMatchObject({ mode: 'full', reason: expect.stringContaining('unverified fixture reader') });
+    fs.unlinkSync(path.join(repoRoot, fixture));
+    expect(select(fixture)).toMatchObject({ mode: 'full', reason: expect.stringContaining('deleted/missing') });
+    const real = resolveTestSelection({ repoRoot: REPO_ROOT, changedFiles: [fixture], env: {} });
+    expect(real.mode).toBe('scoped');
+    expect(real.selectedTests).toContain(owner);
+  });
+
+  it('retains each layer plan on skips without changing the latest-profile or custom-output contract', async () => {
+    const repoRoot = createSyntheticRepo();
+    const report = (suffix: string) =>
+      JSON.parse(fs.readFileSync(path.join(repoRoot, '.crucible-runtime', 'test-profile' + suffix + '.json'), 'utf8'));
+    const run = (...args: string[]) => runCli(args, { repoRoot, env: {} });
+    expect(await run('--layer', 'integration', '--changed', 'src/a.ts')).toBe(0);
+    const saved = report('.integration');
+    expect(saved).toMatchObject({
+      mode: 'skipped', layer: 'integration', wallDurationMs: 0, selectedTests: [],
+      impacts: [{ file: 'src/a.ts', reason: 'dependency', testCount: 0 }],
+    });
+    expect(await run('--layer', 'unit', '--changed', 'docs/guide.md')).toBe(0);
+    expect(report('')).toEqual(report('.unit'));
+    expect(report('')).toMatchObject({ layer: 'unit', mode: 'skipped' });
+    expect(await run('--layer', 'integration', '--changed', 'docs/guide.md', '--profile-out', 'custom.json')).toBe(0);
+    expect(report('.integration')).toEqual(saved);
+    expect(report('')).toEqual(report('.unit'));
+  });
+
   it('resolves expected scoped vs full subsets on the real repository', () => {
     const vscodeRes = resolveTestSelection({
       repoRoot: REPO_ROOT,

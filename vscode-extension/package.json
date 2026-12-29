@@ -4,7 +4,7 @@
   "publisher": "crucible",
   "displayName": "Crucible",
   "description": "Ultra-thin StatusBar, Command Palette, and Chat sidebar client for Crucible.",
-  "version": "0.3.76",
+  "version": "0.3.78",
   "engines": {
     "vscode": "^1.95.0"
   },
