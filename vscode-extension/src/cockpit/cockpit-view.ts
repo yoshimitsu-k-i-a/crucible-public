@@ -223,9 +223,9 @@ function mountCockpit(){
    const groups=new Map(), titles=new Set(), duplicate=new Set();
    for(const t of tasks){
      if(!t.awaitingHuman&&!/INTEGRATION_HELD|BLOCKED|FAILED|AWAITING|PAUSED/.test(t.state))continue;
-     const id=t.sourceChatId||'';
+     const id=t.sourceChatId||(t.externalMain?'orchestrator-main':'');
      if(!groups.has(id)){
-       const title=id?(t.sourceChatTitle||id):'Unknown parent chat';
+       const title=id==='orchestrator-main'?'CLI and external tools (main)':id?(t.sourceChatTitle||id):'Unknown parent chat';
        if(titles.has(title))duplicate.add(title);
        titles.add(title);
        groups.set(id,{title,children:[]});
@@ -238,8 +238,11 @@ function mountCockpit(){
      const label=esc(title)+(id&&duplicate.has(title)?' <small>'+esc(id)+'</small>':'');
      const rows=children.map(t=>{
        const state=taskStage(t);
+       let hint='';
+       if(t.awaitingHuman)hint=id&&id!=='orchestrator-main'?'Review the options at the top of the original chat and select Respond to request.':'Run “Crucible: Respond to PdM Decision Request” in the Command Palette and select the task.';
+       else if(id==='orchestrator-main')hint=t.state==='AWAITING_MERGE_APPROVAL'?'Check the diff and audit results before approving the merge from the CLI.':'Select the task name to view its history and run crucible queue status --all to check its status.';
        return '<div class="entry bar">'+button('history:'+t.id,t.id.startsWith('chat-')?shortName(t.id):t.id)+'<b class="bad">'+esc(state)+'</b></div>'
-         +(t.awaitingHuman?'<div class="entry muted">'+(id?'Review the options at the top of the original chat and select Respond to request.':'Run “Crucible: Respond to PdM Decision Request” to review the request.')+'</div>':'');
+         +(hint?'<div class="entry muted">'+hint+'</div>':'');
      }).join('');
      return '<details class="cp-parent" data-open="'+esc(key)+'" open><summary data-cp="'+esc(key)+'" title="'+esc(id||title)+'"><span>'+label+'</span><small class="space">'+children.length+'</small></summary><div class="cp-children">'+rows+'</div></details>';
    }).join('');

@@ -187,12 +187,18 @@ function cumulativeDurations(data: Sources, ids: Set<string>, integration: Map<s
   return { totals, sharedDurations };
 }
 
+// Non-chat WorkOrders use this queue marker even when the workspace has no chat sessions.
+const MAIN_QUEUE = 'orchestrator-main';
+
 // Keep role history independent of the current task placement and the 24h counters.
 function chatOwners(data: Pick<Sources, 'items' | 'orders'>) {
   const owners = new Map<string, { chat: string; since: number }>();
   function bind(id: string, chat: string | null | undefined, created?: string) {
     const since = created ? Date.parse(created) : -Infinity;
-    if (chat && since >= (owners.get(id)?.since ?? -Infinity)) owners.set(id, { chat, since });
+    const prior = owners.get(id);
+    if (chat && (!prior || since > prior.since || (since === prior.since && chat !== MAIN_QUEUE))) {
+      owners.set(id, { chat, since });
+    }
   }
   for (const o of data.orders) bind(o.id, o.sessionId, o.createdAt);
   for (const i of data.items) bind(i.slug, i.sourceChatId, i.createdAt);
@@ -217,7 +223,7 @@ function roleHistory(data: Sources, chatIds: readonly string[], untilMs: number,
     const chat = span.chatSessionId || sharedBatch(data.batches, span, start)?.chatSessionId ||
       (owner && start >= owner.since ? owner.chat : null);
     // CLI tasks may have no chat. Keep their current lifetime only.
-    if (chat ? !chats.has(chat) : !active.has(span.workOrderId) ||
+    if (chat && chat !== MAIN_QUEUE ? !chats.has(chat) : !active.has(span.workOrderId) ||
         start < (reused.get(span.workOrderId) ?? -Infinity)) continue;
     seen.add(span.spanId);
     totals[node] = (totals[node] ?? 0) + end - start;
@@ -366,9 +372,11 @@ export function aggregateDashboard(data: Sources, window: ObservationWindow) {
   // A decision can cover unrelated chats. Resolve each task from its own current
   // records, leaving conflicting or unavailable ownership unassigned.
   const owners = new Map<string, string | null>();
+  const external = new Set<string>();
   function bind(id: string, raw: string | null | undefined) {
     const chat = raw?.trim();
-    if (!tasks.has(id) || !chat || chat === 'orchestrator-main') return;
+    if (!tasks.has(id) || !chat) return;
+    if (chat === MAIN_QUEUE) { external.add(id); return; }
     owners.set(id, owners.has(id) && owners.get(id) !== chat ? null : chat);
   }
   for (const [id, batch] of integration) bind(id, batch.chatSessionId);
@@ -419,7 +427,9 @@ export function aggregateDashboard(data: Sources, window: ObservationWindow) {
       .sort((a, b) => b.at - a.at).slice(0, 50),
     sharedTimeline, sharedDurations, activityRecords, activityTransitions, fromMs, untilMs, performanceRecords,
     tasks: [...tasks].map(([id, row]) => ({
-      id, sourceChatId: owners.get(id) ?? null, awaitingHuman: pending.has(id), cumulativeMs: totals.get(id) ?? null,
+      id, sourceChatId: owners.get(id) ?? null,
+      ...(external.has(id) && !owners.has(id) ? { externalMain: true } : {}),
+      awaitingHuman: pending.has(id), cumulativeMs: totals.get(id) ?? null,
       state: pending.has(id) && id.startsWith('chat-') ? 'AWAITING_HUMAN_APPROVAL' : liveChats.has(id) ? 'RUNNING' : integration.get(id)?.status ??
         (states.get(id) === 'IMPLEMENTING' && verified.has(id) && !row.running ? 'POST_VERIFY' : states.get(id) ?? 'STAGED'),
       ...row,

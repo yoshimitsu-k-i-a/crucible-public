@@ -61,7 +61,12 @@ export async function answerPdmRequest(vscode: VscodeApi, root: string, session:
   const rows = JSON.parse(await run(['pm', 'requests', '--json'])) as (PendingHumanDecisionView & { guaranteesLost?: string; revision: number; headSha?: string })[];
   if (!valid()) return;
   const win = vscode.window;
-  const items = rows.filter(r => r.sourceChatId === null || (session && r.sourceChatId === session));
+  // The workspace picker can handle main-queue requests without borrowing a chat identity.
+  // A chat card may still open only the original session's request.
+  const items = rows.filter(r => r.sourceChatId === null || (session && r.sourceChatId === session) ||
+    (requestId === undefined && r.sourceChatId === 'orchestrator-main'));
+  const origin = (r: PendingHumanDecisionView) =>
+    r.sourceChatId === 'orchestrator-main' ? 'CLI and external tools (main)' : r.sourceChatId ?? 'Entire workspace';
   if (!items.length) {
     await win.showInformationMessage(rows.length ? 'Open the original chat and try again after the response finishes.' : 'No pending PdM decisions.');
     return;
@@ -72,12 +77,12 @@ export async function answerPdmRequest(vscode: VscodeApi, root: string, session:
     return;
   }
   const choice = target ? { request: target } : await win.showQuickPick(items.map(r => ({
-    label: r.workOrderId, description: r.sourceChatId ?? 'Entire workspace', detail: r.summary, request: r,
+    label: r.workOrderId, description: origin(r), detail: r.summary, request: r,
   })), { title: 'PdM decision requests', placeHolder: 'Select a request to answer' });
   if (!choice || !valid()) return;
   const r = choice.request;
   if (!r.id || !r.updatedAt || !r.summary) throw Error('Could not verify the request.');
-  const detail = [root, r.sourceChatId ?? 'Entire workspace', r.id, r.workOrderId + ' · v' + r.revision, r.headSha,
+  const detail = [root, origin(r), r.id, r.workOrderId + ' · v' + r.revision, r.headSha,
     r.affectedWorkOrders.join(', '), r.reason, r.summary, ...r.options.map(o => '• ' + o),
     r.guaranteesLost && 'Guarantees lost: ' + r.guaranteesLost].filter(Boolean).join('\n');
   const action = await win.showWarningMessage('Choose a response for the PdM', { modal: true, detail }, 'Approve', 'Reject');

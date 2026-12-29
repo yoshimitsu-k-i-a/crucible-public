@@ -1015,10 +1015,12 @@ describe('orchestrator queue UI (slim chat sidebar + wide Execution Flow panel)'
     patchSessionWorktreeMeta(root, fish.id, { worktreeSlug: 'chat-' + fish.id });
     const input = [
       ['waterfall', map.id], ['separate', other.id], ['dry', map.id], ['orphan', null], ['old', 's-deleted'],
+      ['standalone', 'orchestrator-main'], ['pending', 'orchestrator-main'],
     ] as const;
     const data = aggregateDashboard({
       items: input.map(([slug, sourceChatId]) => ({ slug, sourceChatId, stage: 'BLOCKED', createdAt: new Date(0).toISOString() })),
       orders: [], batches: [], spans: [], events: [], messages: [
+        { id: 'main-ask', workOrderId: 'pending', kind: 'human_decision_request', status: 'OPEN', createdAt: new Date(0).toISOString() },
         { id: 'ask', workOrderId: 'chat-' + fish.id, kind: 'human_decision_request', status: 'OPEN', createdAt: new Date(0).toISOString() },
       ],
     }, { fromMs: 0, untilMs: 1000 });
@@ -1034,6 +1036,14 @@ describe('orchestrator queue UI (slim chat sidebar + wide Execution Flow panel)'
     expect(group(other.id)).toContain('history:separate');
     expect(group('')).toContain('Unknown parent chat');
     expect(group('')).toContain('history:orphan');
+    expect(group('')).not.toContain('history:standalone');
+    const external = group('orchestrator-main');
+    expect(external).toContain('CLI and external tools (main)');
+    expect(external).toContain('history:standalone');
+    expect(external).toContain('queue status --all');
+    expect(external).toContain('history:pending');
+    expect(external).toContain('Respond to PdM Decision Request');
+    expect(external).not.toContain('top of the original chat');
     expect(group('s-deleted')).toContain('history:old');
     expect(group(fish.id)).toContain('Sample&lt;3D&gt;');
     expect(group(fish.id)).toContain('Awaiting decision');

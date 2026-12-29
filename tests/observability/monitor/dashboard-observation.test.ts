@@ -365,6 +365,25 @@ it('counts active CLI work without restoring deleted chats or earlier task gener
   expect(report.nodes.find(n => n.id === 'Q')?.passed).toBe(1);
 });
 
+it('counts current main queue activity without attributing it to a chat', () => {
+  const item = { ...data.items[0]!, sourceChatId: 'orchestrator-main' };
+  const spans = [span, { ...span, spanId: 'explicit', chatSessionId: 'orchestrator-main' },
+    { ...span, spanId: 'removed', chatSessionId: 'removed' }];
+  const active = aggregateDashboard({ ...data, items: [item], spans }, { ...window, chatIds: [] });
+  expect(active.tasks[0]).toMatchObject({ sourceChatId: null, externalMain: true });
+  expect(active.roleTotalsMs).toEqual({ Q: 2000 });
+  expect(active.nodes.find(n => n.id === 'Q')?.passed).toBe(2);
+  const complete = aggregateDashboard({ ...data, items: [{ ...item, stage: 'MERGED' }], spans },
+    { ...window, chatIds: ['orchestrator-main'] });
+  expect(complete.roleTotalsMs).toEqual({});
+  const owned = aggregateDashboard({ ...data, items: [item], orders: [
+    { id: 'a', status: 'ACTIVE', sessionId: 's-map', createdAt: iso(0) },
+  ] }, { ...window, chatIds: ['s-map'] });
+  expect(owned.tasks[0]?.sourceChatId).toBe('s-map');
+  expect(owned.tasks[0]?.externalMain).toBeUndefined();
+  expect(owned.roleTotalsMs).toEqual({ Q: 1000 });
+});
+
 it('distinguishes a human hold from genuine merge approval', () => {
   const openDecisions = [{ id: 'h', workOrderId: 'a', kind: 'human_decision_request', createdAt: iso(200), status: 'OPEN' }] as const;
   const read = (blockedReason: string) => aggregateDashboard({ ...data, openDecisions: [...openDecisions],

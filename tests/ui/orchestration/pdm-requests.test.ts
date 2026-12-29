@@ -96,3 +96,23 @@ it.each(['Approve', 'Reject', 'cancel', 'switch'])('delivers only a confirmed an
   expect(JSON.parse(run.mock.calls[1]![1]!)).toEqual({ requestId: row.id, decisionSummary: 'Keep old & verify',
     approved: action === 'Approve', expectedUpdatedAt: row.updatedAt, sourceChatId: 'active' });
 });
+
+it('allows explicit main-queue decisions from the workspace picker, never via another chat card', async () => {
+  const mock = createVscodeMock({ workspaceRoot: root });
+  const external = { ...row, sourceChatId: 'orchestrator-main' };
+  const run = vi.fn(async (_args: string[], _input?: string) => JSON.stringify([{ ...row, id:'foreign' }, external]));
+  await answerPdmRequest(mock.vscode, root, 'other', run, () => true, row.id);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(mock.quickPickItemsLog).toHaveLength(0);
+  mock.inputBoxQueue.push('Review complete');
+  mock.vscode.window.showWarningMessage = async (msg, options) => {
+    expect(options).toMatchObject({modal: true});
+    expect(JSON.stringify(options)).toContain('CLI and external tools');
+    return msg.includes('Choose') ? 'Approve' : 'Approve and confirm';
+  };
+  await answerPdmRequest(mock.vscode, root, undefined, run, () => true);
+  expect(mock.quickPickItemsLog[0]).toHaveLength(1);
+  expect(JSON.parse(run.mock.calls[2]![1]!)).toMatchObject({
+    sourceChatId: external.sourceChatId, requestId: row.id, expectedUpdatedAt: row.updatedAt, approved: true,
+  });
+});
